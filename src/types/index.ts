@@ -25,6 +25,7 @@ export interface Task {
   eta?: string;
   output?: string;
   figmaUrl?: string;
+  projectFolder?: string;
   createdAt: string;
   updatedAt: string;
   isRunning?: boolean;
@@ -49,4 +50,11 @@ export interface DailyReport {
   tomorrowPriorities: string[];
   revenueOpportunity?: string;
   notes?: string;
+}
+
+export interface AppSettings {
+  anthropicApiKey: string;
+  openaiApiKey: string;
+  githubToken: string;
+  primaryProvider: 'anthropic' | 'openai';
 }

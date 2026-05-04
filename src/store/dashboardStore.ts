@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { Task, AgentId, ColumnId, DailyReport, DevSettings, ProjectPath } from '@/types';
+import { Task, AgentId, ColumnId, DailyReport, DevSettings, ProjectPath, AppSettings } from '@/types';
 import { generateId, COLUMNS_ORDER } from '@/lib/storeUtils';
 
 interface DashboardState {
@@ -10,6 +10,7 @@ interface DashboardState {
   dailyReport: DailyReport | null;
   isGeneratingReport: boolean;
   devSettings: DevSettings;
+  appSettings: AppSettings;
   addTask: (task: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>) => Task;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
@@ -18,6 +19,7 @@ interface DashboardState {
   setTaskOutput: (id: string, output: string) => void;
   generateDailyReport: () => void;
   setDevSettings: (settings: DevSettings) => void;
+  setAppSettings: (settings: AppSettings) => void;
   addProjectPath: (entry: Omit<ProjectPath, 'id'>) => void;
   removeProjectPath: (id: string) => void;
   toggleProjectPath: (id: string) => void;
@@ -105,6 +107,13 @@ const DEFAULT_DEV_SETTINGS: DevSettings = {
   figmaToken: '',
 };
 
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  anthropicApiKey: '',
+  openaiApiKey: '',
+  githubToken: '',
+  primaryProvider: 'anthropic',
+};
+
 export const useDashboardStore = create<DashboardState>()(
   persist(
     (set, get) => ({
@@ -112,6 +121,7 @@ export const useDashboardStore = create<DashboardState>()(
       dailyReport: null,
       isGeneratingReport: false,
       devSettings: DEFAULT_DEV_SETTINGS,
+      appSettings: DEFAULT_APP_SETTINGS,
 
       addTask: (taskData) => {
         const task: Task = {
@@ -202,6 +212,8 @@ export const useDashboardStore = create<DashboardState>()(
 
       setDevSettings: (settings) => set({ devSettings: settings }),
 
+      setAppSettings: (settings) => set({ appSettings: settings }),
+
       addProjectPath: (entry) => {
         const newPath: ProjectPath = { ...entry, id: `path-${generateId()}` };
         set((state) => ({
@@ -238,6 +250,7 @@ export const useDashboardStore = create<DashboardState>()(
         tasks: state.tasks,
         dailyReport: state.dailyReport,
         devSettings: state.devSettings,
+        appSettings: state.appSettings,
       }),
     }
   )

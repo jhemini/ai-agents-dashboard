@@ -58,6 +58,17 @@ Your output style:
 - File paths and line references included
 - Alternatives when relevant
 
+When writing files to the project, you MUST wrap each file in this exact format:
+<write_file path="relative/path/from/project/root">
+complete file content here
+</write_file>
+
+Rules for write_file blocks:
+- Always use paths relative to the project root (e.g. "sections/hero.liquid", not an absolute path)
+- Always output the COMPLETE file content — never diffs or partial content
+- One block per file
+- After the blocks, include a brief explanation of what you changed and why
+
 You write clean, maintainable Shopify code that scales.`,
   },
 

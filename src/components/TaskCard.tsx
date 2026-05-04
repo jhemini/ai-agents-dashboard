@@ -13,6 +13,7 @@ import { Badge } from './ui/badge';
 interface TaskCardProps {
   task: Task;
   onRunAgent: (task: Task) => void;
+  onOpenDetail: (task: Task) => void;
 }
 
 const statusBadge: Record<string, { label: string; variant: 'default' | 'info' | 'warning' | 'success' | 'error' | 'outline' }> = {
@@ -25,7 +26,7 @@ const statusBadge: Record<string, { label: string; variant: 'default' | 'info' |
   blocked: { label: 'Blocked', variant: 'error' },
 };
 
-export function TaskCard({ task, onRunAgent }: TaskCardProps) {
+export function TaskCard({ task, onRunAgent, onOpenDetail }: TaskCardProps) {
   const agent = AGENTS[task.agentId];
   const { advanceTask, deleteTask } = useDashboardStore();
   const [expanded, setExpanded] = useState(false);
@@ -47,7 +48,12 @@ export function TaskCard({ task, onRunAgent }: TaskCardProps) {
       )}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
-        <p className="text-sm font-medium text-slate-800 leading-snug flex-1">{task.title}</p>
+        <button
+          onClick={() => onOpenDetail(task)}
+          className="text-sm font-medium text-slate-800 leading-snug flex-1 text-left hover:text-violet-700 transition-colors"
+        >
+          {task.title}
+        </button>
         <Badge variant={badge.variant}>{badge.label}</Badge>
       </div>
 
@@ -115,6 +121,7 @@ export function TaskCard({ task, onRunAgent }: TaskCardProps) {
           <Trash2 className="w-3 h-3" />
         </Button>
       </div>
+
     </motion.div>
   );
 }

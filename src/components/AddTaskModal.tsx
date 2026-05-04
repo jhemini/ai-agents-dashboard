@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { cn } from '@/lib/utils';
-import { X, Palette } from 'lucide-react';
+import { X, Palette, FolderOpen } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface AddTaskModalProps {
@@ -23,6 +23,7 @@ export function AddTaskModal({ open, onClose }: AddTaskModalProps) {
   const [agentId, setAgentId] = useState<AgentId>('coo');
   const [eta, setEta] = useState('');
   const [figmaUrl, setFigmaUrl] = useState('');
+  const [projectFolder, setProjectFolder] = useState('');
 
   const isDev = agentId === 'developer';
 
@@ -37,12 +38,14 @@ export function AddTaskModal({ open, onClose }: AddTaskModalProps) {
       status: 'queued',
       eta: eta.trim() || undefined,
       figmaUrl: isDev && figmaUrl.trim() ? figmaUrl.trim() : undefined,
+      projectFolder: isDev && projectFolder.trim() ? projectFolder.trim() : undefined,
     });
     setTitle('');
     setDescription('');
     setEta('');
     setAgentId('coo');
     setFigmaUrl('');
+    setProjectFolder('');
     onClose();
   };
 
@@ -119,7 +122,7 @@ export function AddTaskModal({ open, onClose }: AddTaskModalProps) {
                 </div>
               </div>
 
-              {/* Figma URL — only shown for Dev tasks */}
+              {/* Dev-only fields */}
               <AnimatePresence>
                 {isDev && (
                   <motion.div
@@ -128,20 +131,38 @@ export function AddTaskModal({ open, onClose }: AddTaskModalProps) {
                     exit={{ opacity: 0, height: 0 }}
                     className="overflow-hidden"
                   >
-                    <div className="rounded-xl bg-violet-50 border border-violet-200 p-3 space-y-2">
-                      <label className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
-                        <Palette className="w-3.5 h-3.5" />
-                        Figma design URL (optional)
-                      </label>
-                      <Input
-                        value={figmaUrl}
-                        onChange={(e) => setFigmaUrl(e.target.value)}
-                        placeholder="https://www.figma.com/design/…?node-id=…"
-                        className="text-xs"
-                      />
-                      <p className="text-xs text-violet-500">
-                        Paste a Figma frame link. Dev will read the design layer structure and see a screenshot of the frame before writing code.
-                      </p>
+                    <div className="rounded-xl bg-violet-50 border border-violet-200 p-3 space-y-3">
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          Project folder (optional)
+                        </label>
+                        <Input
+                          value={projectFolder}
+                          onChange={(e) => setProjectFolder(e.target.value)}
+                          placeholder="/Users/you/shopify-store"
+                          className="text-xs font-mono"
+                        />
+                        <p className="text-xs text-violet-500">
+                          Absolute path to your local project. Dev will read the files for context and write changes directly to disk.
+                        </p>
+                      </div>
+
+                      <div className="border-t border-violet-200 pt-3 space-y-2">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
+                          <Palette className="w-3.5 h-3.5" />
+                          Figma design URL (optional)
+                        </label>
+                        <Input
+                          value={figmaUrl}
+                          onChange={(e) => setFigmaUrl(e.target.value)}
+                          placeholder="https://www.figma.com/design/…?node-id=…"
+                          className="text-xs"
+                        />
+                        <p className="text-xs text-violet-500">
+                          Paste a Figma frame link. Dev will read the design layer structure and see a screenshot before writing code.
+                        </p>
+                      </div>
                     </div>
                   </motion.div>
                 )}

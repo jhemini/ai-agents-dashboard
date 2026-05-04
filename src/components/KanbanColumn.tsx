@@ -15,6 +15,7 @@ interface KanbanColumnProps {
   column: Column;
   tasks: Task[];
   onRunAgent: (task: Task) => void;
+  onOpenDetail: (task: Task) => void;
 }
 
 const columnHeaderBg: Record<string, string> = {
@@ -25,7 +26,7 @@ const columnHeaderBg: Record<string, string> = {
   completed: 'bg-green-50 border-green-200',
 };
 
-export function KanbanColumn({ column, tasks, onRunAgent }: KanbanColumnProps) {
+export function KanbanColumn({ column, tasks, onRunAgent, onOpenDetail }: KanbanColumnProps) {
   const headerBg = columnHeaderBg[column.id] ?? 'bg-slate-50 border-slate-200';
 
   return (
@@ -40,7 +41,7 @@ export function KanbanColumn({ column, tasks, onRunAgent }: KanbanColumnProps) {
       <div className="flex flex-col gap-2 min-h-[120px]">
         <AnimatePresence mode="popLayout">
           {tasks.map((task) => (
-            <TaskCard key={task.id} task={task} onRunAgent={onRunAgent} />
+            <TaskCard key={task.id} task={task} onRunAgent={onRunAgent} onOpenDetail={onOpenDetail} />
           ))}
         </AnimatePresence>
 
