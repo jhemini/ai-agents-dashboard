@@ -1,20 +1,59 @@
 'use client';
 
-import { CheckCircle2, XCircle, Zap } from 'lucide-react';
-import { runnerFetch, useRunnerEvents, useRunnerHealth } from '@/lib/runner';
+import Link from 'next/link';
+import { AlertTriangle, CheckCircle2, XCircle, Zap } from 'lucide-react';
+import type { AgencyWithProfile } from '../../shared/runner';
+import { runnerFetch, useRunnerData, useRunnerEvents, useRunnerHealth } from '@/lib/runner';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
+import { Card } from './ui/card';
 import { formatTime } from '@/lib/utils';
 
-function Card({ title, children, actions }: { title: string; children: React.ReactNode; actions?: React.ReactNode }) {
+interface Attention {
+  key: string;
+  agency: AgencyWithProfile;
+  message: string;
+}
+
+function attentionItems(agencies: AgencyWithProfile[]): Attention[] {
+  return agencies.flatMap((agency) => {
+    const items: Attention[] = [];
+    if (!agency.profile.account.email) items.push({ key: `${agency.id}:login`, agency, message: 'Claude profile is not logged in' });
+    for (const m of agency.profile.mcp.filter((m) => m.needsReconnect)) {
+      items.push({ key: `${agency.id}:mcp:${m.name}`, agency, message: `Reconnect ${m.name.replace(/^claude\.ai /, '')}` });
+    }
+    if (!agency.rules.exists) items.push({ key: `${agency.id}:rules`, agency, message: 'No AGENCY.md rules file yet' });
+    else if (agency.rules.error) items.push({ key: `${agency.id}:rules`, agency, message: `AGENCY.md: ${agency.rules.error}` });
+    const source = agency.integrations.find((i) => i.kind === agency.ticketSource);
+    if (source && !source.configured) items.push({ key: `${agency.id}:token`, agency, message: `${source.kind === 'jira' ? 'Jira' : 'ClickUp'} token not set` });
+    return items;
+  });
+}
+
+function AttentionCard() {
+  const { data: agencies } = useRunnerData<AgencyWithProfile[]>('/agencies', ['agency.', 'mcp.', 'secret.']);
+  if (!agencies) return null;
+  const items = attentionItems(agencies);
   return (
-    <section className="bg-white border border-slate-200 rounded-xl">
-      <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100">
-        <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
-        {actions}
-      </div>
-      <div className="p-5">{children}</div>
-    </section>
+    <Card title={items.length ? `Needs your attention (${items.length})` : 'Needs your attention'} className={items.length ? 'border-amber-300' : undefined}>
+      {items.length === 0 ? (
+        <p className="flex items-center gap-2 text-sm text-slate-500">
+          <CheckCircle2 className="w-4 h-4 text-green-600" /> All clear
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {items.map((item) => (
+            <li key={item.key}>
+              <Link href={`/agencies/${item.agency.id}`} className="flex items-center gap-2.5 text-sm hover:underline">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="font-medium text-slate-900 shrink-0">{item.agency.name}</span>
+                <span className="text-slate-600 truncate">{item.message}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }
 
@@ -37,6 +76,7 @@ export function OverviewPanel() {
   return (
     <div className="px-8 pb-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
       <div className="space-y-6">
+        <AttentionCard />
         <Card title="Runner">
           {health ? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">

@@ -17,6 +17,14 @@ Next.js UI (localhost:3000)  ──HTTP + SSE──▶  Runner (localhost:3001)
 - **`src/`**: the Next.js 16 UI.
 - **`shared/`**: types used by both.
 
+## Concepts
+
+- **Agency** = one Claude profile (`~/.claude-<name>`, or `~/.claude` for Personal). The first runner start creates one agency per profile it finds.
+- **`AGENCY.md`** lives in the profile folder. Its YAML frontmatter configures the dashboard (picked statuses, status transitions, enabled roles, concurrency, branching). The prose below it is given to every agent working for that agency. Edit it on Agencies → (agency) → Rules.
+- **Connectors**: the runner runs `claude mcp list` as each profile every 30 minutes and flags anything you'd connected before that now needs re-authenticating.
+- **Projects** are local repos linked to an agency, suggested from each profile's Claude history.
+- **Integrations**: ClickUp / Jira / Slack tokens per agency, stored in the Keychain and testable from the UI.
+
 ## Running
 
 Requires Node 22+ (uses the built-in `node:sqlite`) on macOS (uses the Keychain).
@@ -43,8 +51,8 @@ Environment overrides (all optional): `AGENT_DASHBOARD_DIR` (data folder), `RUNN
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Runner, SQLite, live events, Keychain secrets | ✅ done |
-| 1 | Profiles & Projects | next |
-| 2 | Ticket hub (ClickUp + Jira) | |
+| 1 | Agencies (Claude profiles), Projects, AGENCY.md rules, integrations | ✅ done |
+| 2 | Ticket hub (ClickUp + Jira) | next |
 | 3 | Agent runs (Claude Agent SDK) | |
 | 4 | QA + theme previews | |
 | 5 | Auto-dispatch | |

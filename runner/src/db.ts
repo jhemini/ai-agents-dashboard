@@ -21,6 +21,54 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  `
+  -- One agency = one Claude profile (config dir). Workflow rules live in <profileDir>/AGENCY.md.
+  CREATE TABLE agencies (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    color         TEXT NOT NULL,
+    profile_dir   TEXT NOT NULL UNIQUE,
+    ticket_source TEXT NOT NULL DEFAULT 'none',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+
+  CREATE TABLE projects (
+    id                    TEXT PRIMARY KEY,
+    agency_id             TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+    name                  TEXT NOT NULL,
+    repo_path             TEXT NOT NULL UNIQUE,
+    type                  TEXT NOT NULL DEFAULT 'theme',
+    kind                  TEXT NOT NULL DEFAULT 'retainer',
+    store_handle          TEXT NOT NULL DEFAULT '',
+    default_branch        TEXT NOT NULL DEFAULT 'main',
+    theme_password_secret TEXT NOT NULL DEFAULT '',
+    brief                 TEXT NOT NULL DEFAULT '',
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL
+  );
+  CREATE INDEX projects_agency ON projects(agency_id);
+
+  -- Last result of \`claude mcp list\` per profile.
+  CREATE TABLE mcp_status (
+    profile_dir TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    checked_at  TEXT NOT NULL,
+    PRIMARY KEY (profile_dir, name)
+  );
+  `,
+  `
+  -- Non-secret integration settings (Jira site, email…). Tokens go in the Keychain.
+  CREATE TABLE integration_settings (
+    agency_id TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+    key       TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    PRIMARY KEY (agency_id, key)
+  );
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

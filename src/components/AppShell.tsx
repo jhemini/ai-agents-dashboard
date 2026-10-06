@@ -6,10 +6,10 @@ import {
   Activity,
   BarChart3,
   Bot,
+  Building2,
   FolderGit2,
   KeyRound,
   Ticket,
-  UserCog,
   type LucideIcon,
 } from 'lucide-react';
 import { useRunnerHealth } from '@/lib/runner';
@@ -27,8 +27,8 @@ const NAV: NavItem[] = [
   { href: '/', label: 'Overview', icon: Activity },
   { href: '/tickets', label: 'Tickets', icon: Ticket, phase: 2 },
   { href: '/agents', label: 'Agents', icon: Bot, phase: 3 },
-  { href: '/profiles', label: 'Profiles', icon: UserCog, phase: 1 },
-  { href: '/projects', label: 'Projects', icon: FolderGit2, phase: 1 },
+  { href: '/agencies', label: 'Agencies', icon: Building2 },
+  { href: '/projects', label: 'Projects', icon: FolderGit2 },
   { href: '/reports', label: 'Reports', icon: BarChart3, phase: 6 },
   { href: '/settings', label: 'Secrets', icon: KeyRound },
 ];

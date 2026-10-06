@@ -1,7 +1,36 @@
-import type { RunnerHealth } from '../../shared/runner';
+import type { IntegrationKind, RunnerHealth } from '../../shared/runner';
+import {
+  type AgencyInput,
+  clearIntegration,
+  createAgency,
+  deleteAgency,
+  getAgency,
+  integrationSettings,
+  integrationStates,
+  listAgencies,
+  saveIntegration,
+  testIntegration,
+  unassignedProfiles,
+  updateAgency,
+  withProfile,
+} from './agencies';
 import { DATA_DIR, DB_PATH, VERSION } from './config';
 import { emit, recentEvents, subscribe } from './events';
 import { createRouter, HttpError, readJson } from './http';
+import { checkMcp } from './mcp';
+import { profileEnv } from './paths';
+import { readProfile } from './profiles';
+import {
+  createProject,
+  deleteProject,
+  detectProject,
+  getProject,
+  listProjectsWithDetection,
+  type ProjectInput,
+  projectSuggestions,
+  updateProject,
+} from './projects';
+import { readRules, rulesTemplate, writeRules } from './rules';
 import { deleteSecret, listSecrets, SECRET_NAME, setSecret } from './secrets';
 import { tools } from './tools';
 
@@ -50,5 +79,90 @@ router.delete('/secrets/:name', async (_req, _res, { name }) => {
   if (!SECRET_NAME.test(name)) throw new HttpError(400, 'Invalid secret name');
   await deleteSecret(name);
   emit('secret.deleted', { name });
+  return { ok: true };
+});
+
+// --- Agencies & profiles -----------------------------------------------------
+
+router.get('/agencies', () => listAgencies().map(withProfile));
+
+router.get('/agencies/unassigned-profiles', () => unassignedProfiles());
+
+router.post('/agencies', async (req) => {
+  const result = createAgency(await readJson<AgencyInput>(req));
+  const { profileDir } = result.agency;
+  return {
+    ...result,
+    // A brand-new profile has no Claude login yet; this is the command to run once in a terminal.
+    loginCommand: readProfile(profileDir).account.email ? null : `CLAUDE_CONFIG_DIR=${profileDir} claude`,
+  };
+});
+
+router.get('/agencies/:id', (_req, _res, { id }) => ({
+  ...withProfile(getAgency(id)),
+  integrationSettings: integrationSettings(id),
+}));
+
+router.put('/agencies/:id', async (req, _res, { id }) => updateAgency(id, await readJson<AgencyInput>(req)));
+
+router.delete('/agencies/:id', async (_req, _res, { id }) => {
+  await deleteAgency(id);
+  return { ok: true };
+});
+
+router.post('/agencies/:id/mcp-check', async (_req, _res, { id }) => {
+  const { profileDir } = getAgency(id);
+  return checkMcp(profileDir, profileEnv(profileDir));
+});
+
+router.get('/agencies/:id/rules', (_req, _res, { id }) => readRules(getAgency(id).profileDir));
+
+router.get('/agencies/:id/rules/template', (_req, _res, { id }) => ({ raw: rulesTemplate(getAgency(id)) }));
+
+router.put('/agencies/:id/rules', async (req, _res, { id }) => {
+  const { raw } = await readJson<{ raw?: string }>(req);
+  if (!raw?.trim()) throw new HttpError(400, 'Rules file is empty');
+  try {
+    const state = writeRules(getAgency(id).profileDir, raw);
+    emit('agency.rules_saved', { id });
+    return state;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, (err as Error).message);
+  }
+});
+
+router.put('/agencies/:id/integrations/:kind', async (req, _res, { id, kind }) => {
+  const { values } = await readJson<{ values?: Record<string, string> }>(req);
+  await saveIntegration(id, kind as IntegrationKind, values ?? {});
+  return { states: integrationStates(id), settings: integrationSettings(id) };
+});
+
+router.delete('/agencies/:id/integrations/:kind', async (_req, _res, { id, kind }) => {
+  await clearIntegration(id, kind as IntegrationKind);
+  return { states: integrationStates(id), settings: integrationSettings(id) };
+});
+
+router.post('/agencies/:id/integrations/:kind/test', (_req, _res, { id, kind }) =>
+  testIntegration(id, kind as IntegrationKind)
+);
+
+// --- Projects ----------------------------------------------------------------
+
+router.get('/projects', (_req, _res, _params, url) => listProjectsWithDetection(url.searchParams.get('agencyId') ?? undefined));
+
+router.get('/projects/suggestions', () => projectSuggestions());
+
+router.post('/projects', async (req) => createProject(await readJson<ProjectInput>(req)));
+
+router.get('/projects/:id', async (_req, _res, { id }) => {
+  const project = getProject(id);
+  return { ...project, detection: await detectProject(project.repoPath) };
+});
+
+router.put('/projects/:id', async (req, _res, { id }) => updateProject(id, await readJson<ProjectInput>(req)));
+
+router.delete('/projects/:id', (_req, _res, { id }) => {
+  deleteProject(id);
   return { ok: true };
 });
