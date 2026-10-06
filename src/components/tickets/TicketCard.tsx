@@ -2,6 +2,7 @@ import { AlertTriangle, CalendarDays, Frame, FolderGit2 } from 'lucide-react';
 import { ATTENTION_LABELS, type Agency, type Project, type Ticket } from '../../../shared/runner';
 import { cn } from '@/lib/utils';
 import { AgencyDot } from '../agencies/AgencyList';
+import { RunStatusBadge } from '../runs/runUi';
 import { dueLabel, PriorityIcon, RoleBadge } from './ticketUi';
 
 export function TicketCard({
@@ -57,6 +58,7 @@ export function TicketCard({
           </span>
         )}
       </div>
+      {ticket.run && <RunStatusBadge status={ticket.run.status} role={ticket.run.role} />}
       {needsAttention && (
         <p className="flex items-start gap-1 text-[11px] text-amber-700">
           <AlertTriangle className="w-3 h-3 mt-px shrink-0" />

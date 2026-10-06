@@ -42,7 +42,10 @@ import {
   updateTicket,
 } from './tickets/store';
 import { syncAgency, syncAll, syncStates } from './tickets/sync';
-import { tools } from './tools';
+import { respondToRequest, resumeRun, sendMessage, startRun, stopRun } from './runs/manager';
+import { getRun, listRequests, listRuns } from './runs/store';
+import { worktreeDiff } from './runs/worktree';
+import { gitProblem, tools } from './tools';
 
 const startedAt = new Date();
 
@@ -56,6 +59,7 @@ router.get('/health', (): RunnerHealth => ({
   dataDir: DATA_DIR,
   dbPath: DB_PATH,
   tools: tools(),
+  gitProblem: gitProblem(),
 }));
 
 // --- Events ---------------------------------------------------------------
@@ -205,3 +209,35 @@ router.delete('/tickets/:id', (_req, _res, { id }) => {
   deleteTicket(id);
   return { ok: true };
 });
+
+// --- Runs --------------------------------------------------------------------
+
+router.post('/tickets/:id/runs', async (req, _res, { id }) => {
+  const body = await readJson<{ role?: string; message?: string }>(req);
+  return startRun(id, body);
+});
+
+router.get('/runs', (_req, _res, _params, url) =>
+  listRuns({ ticketId: url.searchParams.get('ticketId') ?? undefined, active: url.searchParams.get('active') === '1' })
+);
+
+router.get('/runs/:id', (_req, _res, { id }) => ({ ...getRun(id), ticket: getTicket(getRun(id).ticketId), requests: listRequests(id) }));
+
+router.get('/runs/:id/diff', async (_req, _res, { id }) => {
+  const run = getRun(id);
+  if (!run.worktree || !run.baseBranch) return { commits: [], files: [], uncommitted: [] };
+  return worktreeDiff(run.worktree, run.baseBranch);
+});
+
+router.post('/runs/:id/message', async (req, _res, { id }) => {
+  const { text } = await readJson<{ text?: string }>(req);
+  return sendMessage(id, text ?? '');
+});
+
+router.post('/runs/:id/stop', (_req, _res, { id }) => stopRun(id));
+
+router.post('/runs/:id/resume', (_req, _res, { id }) => resumeRun(id));
+
+router.post('/runs/:id/requests/:requestId', async (req, _res, { requestId }) =>
+  respondToRequest(requestId, await readJson<{ decision?: 'approve' | 'deny'; note?: string; answers?: Record<string, string> }>(req))
+);

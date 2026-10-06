@@ -30,10 +30,11 @@ function attentionItems(agencies: AgencyWithProfile[]): Attention[] {
   });
 }
 
-function AttentionCard() {
+function AttentionCard({ gitProblem }: { gitProblem: string | null }) {
   const { data: agencies } = useRunnerData<AgencyWithProfile[]>('/agencies', ['agency.', 'mcp.', 'secret.']);
   if (!agencies) return null;
   const items = attentionItems(agencies);
+  if (gitProblem) items.unshift({ key: 'git', agency: { id: '', name: 'git' } as AgencyWithProfile, message: gitProblem });
   return (
     <Card title={items.length ? `Needs your attention (${items.length})` : 'Needs your attention'} className={items.length ? 'border-amber-300' : undefined}>
       {items.length === 0 ? (
@@ -44,7 +45,7 @@ function AttentionCard() {
         <ul className="space-y-2">
           {items.map((item) => (
             <li key={item.key}>
-              <Link href={`/agencies/${item.agency.id}`} className="flex items-center gap-2.5 text-sm hover:underline">
+              <Link href={item.agency.id ? `/agencies/${item.agency.id}` : '/'} className="flex items-center gap-2.5 text-sm hover:underline">
                 <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
                 <span className="font-medium text-slate-900 shrink-0">{item.agency.name}</span>
                 <span className="text-slate-600 truncate">{item.message}</span>
@@ -76,7 +77,7 @@ export function OverviewPanel() {
   return (
     <div className="px-8 pb-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
       <div className="space-y-6">
-        <AttentionCard />
+        <AttentionCard gitProblem={health?.gitProblem ?? null} />
         <Card title="Runner">
           {health ? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">

@@ -1,0 +1,409 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  query,
+  type CanUseTool,
+  type HookCallback,
+  type PermissionResult,
+  type Query,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import type { Run, RunLogPayload } from '../../../shared/runner';
+import { getAgency } from '../agencies';
+import { DATA_DIR, VERSION } from '../config';
+import { db } from '../db';
+import { emit } from '../events';
+import { HttpError } from '../http';
+import { profileEnv } from '../paths';
+import { readProfile } from '../profiles';
+import { getProject } from '../projects';
+import { readRules } from '../rules';
+import { getTicket } from '../tickets/store';
+import { tools } from '../tools';
+import { checkTool, type GuardContext } from './guards';
+import { agencyProse, roleDefinition, systemAppend, ticketPrompt } from './prompt';
+import { createRequest, createRun, getRequest, getRun, resolveRequest, updateRun } from './store';
+import { toLogEntries } from './transcript';
+import { gitConfigProblem, prepareWorktree } from './worktree';
+
+/** Push-based async iterable feeding user messages into a streaming-input session. */
+class InputQueue implements AsyncIterable<SDKUserMessage> {
+  private buffer: SDKUserMessage[] = [];
+  private waiting: ((r: IteratorResult<SDKUserMessage>) => void) | null = null;
+  private closed = false;
+
+  push(text: string, priority?: SDKUserMessage['priority']) {
+    if (this.closed) return;
+    const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
+    if (this.waiting) {
+      this.waiting({ value: msg, done: false });
+      this.waiting = null;
+    } else {
+      this.buffer.push(msg);
+    }
+  }
+
+  close() {
+    this.closed = true;
+    this.waiting?.({ value: undefined, done: true });
+    this.waiting = null;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: () => {
+        const next = this.buffer.shift();
+        if (next) return Promise.resolve({ value: next, done: false });
+        if (this.closed) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve) => (this.waiting = resolve));
+      },
+    };
+  }
+}
+
+interface ActiveRun {
+  runId: string;
+  query: Query | null;
+  input: InputQueue;
+  abort: AbortController;
+  pending: Map<string, (result: PermissionResult) => void>;
+  stopped: boolean;
+}
+
+const active = new Map<string, ActiveRun>();
+/** Message to open a queued run with: the developer's note for a fresh run, or the follow-up for a resumed one. */
+const queuedMessages = new Map<string, string | undefined>();
+let shuttingDown = false;
+
+const log = (runId: string, payload: RunLogPayload) => emit('run.log', payload as unknown as Record<string, unknown>, runId);
+
+function concurrencyFor(agencyId: string): number {
+  return readRules(getAgency(agencyId).profileDir).rules?.concurrency ?? 1;
+}
+
+function busySlots(agencyId: string, role: string): number {
+  const { n } = db
+    .prepare("SELECT COUNT(*) AS n FROM runs WHERE agency_id = ? AND role = ? AND status IN ('starting', 'running', 'waiting')")
+    .get(agencyId, role) as { n: number };
+  return n;
+}
+
+/** Starts queued runs whose agency/role has a free slot (AGENCY.md `concurrency`, default 1 per role). */
+export function processQueue() {
+  const queued = db.prepare("SELECT id, agency_id, role FROM runs WHERE status = 'queued' ORDER BY created_at").all() as {
+    id: string;
+    agency_id: string;
+    role: string;
+  }[];
+  for (const r of queued) {
+    if (active.has(r.id)) continue;
+    if (busySlots(r.agency_id, r.role) < concurrencyFor(r.agency_id)) void launch(r.id);
+  }
+}
+
+export function startRun(ticketId: string, opts: { role?: string; message?: string } = {}): Run {
+  const ticket = getTicket(ticketId);
+  const role = opts.role || ticket.role || 'dev';
+  if (roleDefinition(role).canEdit && !ticket.projectId) {
+    throw new HttpError(400, 'Link this ticket to a project first — the developer needs a repo to work in.');
+  }
+  const existing = db
+    .prepare("SELECT id FROM runs WHERE ticket_id = ? AND role = ? AND status IN ('queued', 'starting', 'running', 'waiting')")
+    .get(ticketId, role) as { id: string } | undefined;
+  if (existing) throw new HttpError(409, `A ${role} run is already active for ${ticket.key}`);
+
+  const run = createRun({ ticketId, agencyId: ticket.agencyId, projectId: ticket.projectId, role });
+  queuedMessages.set(run.id, opts.message);
+  processQueue();
+  return getRun(run.id);
+}
+
+/** Auto-answers "shall I proceed with the plan?" when the ticket doesn't ask for plan review. */
+function autoAnswer(input: Record<string, unknown>, planReview: boolean): Record<string, string> | null {
+  if (planReview) return null;
+  const questions = (input.questions ?? []) as { question: string; options: { label: string }[] }[];
+  if (!questions.length) return null;
+  const answers: Record<string, string> = {};
+  for (const q of questions) {
+    if (!/plan|proceed|go ahead|implement|start/i.test(q.question)) return null;
+    const option = q.options.find((o) => /^(proceed|yes|continue|go ahead|implement|start)/i.test(o.label));
+    if (!option) return null;
+    answers[q.question] = option.label;
+  }
+  return answers;
+}
+
+async function launch(runId: string) {
+  if (active.has(runId) || shuttingDown) return;
+  const entry: ActiveRun = { runId, query: null, input: new InputQueue(), abort: new AbortController(), pending: new Map(), stopped: false };
+  active.set(runId, entry);
+  const stderrTail: string[] = [];
+
+  try {
+    let run = updateRun(runId, { status: 'starting', error: null });
+    const ticket = getTicket(run.ticketId);
+    const agency = getAgency(run.agencyId);
+    const def = roleDefinition(run.role);
+    const rulesState = readRules(agency.profileDir);
+
+    // --- Preflight ---------------------------------------------------------------------
+    const claude = tools().find((t) => t.name === 'claude' && t.found)?.path;
+    if (!claude) throw new Error('The claude CLI was not found on this machine.');
+    if (!readProfile(agency.profileDir).account.email) {
+      throw new Error(`The ${agency.name} Claude profile isn't logged in. Run: CLAUDE_CONFIG_DIR=${agency.profileDir} claude, then /login.`);
+    }
+    if (def.canEdit) {
+      const gitProblem = await gitConfigProblem();
+      if (gitProblem) throw new Error(gitProblem);
+    }
+
+    // --- Workspace ---------------------------------------------------------------------
+    const project = run.projectId ? getProject(run.projectId) : null;
+    let cwd: string;
+    let branch = '';
+    let baseBranch = project?.defaultBranch ?? '';
+    if (project) {
+      const wt = await prepareWorktree({
+        repoPath: project.repoPath,
+        projectId: project.id,
+        ticketKey: ticket.key,
+        ticketTitle: ticket.title,
+        issueType: ticket.issueType,
+        tags: ticket.tags,
+        baseBranch: project.defaultBranch,
+        branchFormat: rulesState.rules?.branching?.format ?? '{type}/{id}-{slug}',
+      });
+      cwd = wt.path;
+      branch = wt.branch;
+      baseBranch = wt.baseBranch;
+      if (!run.worktree) {
+        const how = { 'reused-worktree': 'reusing worktree', 'existing-local': 'existing branch', 'existing-remote': 'existing remote branch', new: `new branch from ${baseBranch}` }[wt.origin];
+        log(runId, { kind: 'info', text: `Worktree ${wt.path} · ${branch} (${how})` });
+        if (wt.fetchError) log(runId, { kind: 'error', text: `git fetch failed, using local refs: ${wt.fetchError}` });
+      }
+      run = updateRun(runId, { worktree: cwd, branch, baseBranch });
+    } else {
+      cwd = join(DATA_DIR, 'scratch', ticket.key.replace(/[^A-Za-z0-9_-]/g, '-'));
+      mkdirSync(cwd, { recursive: true });
+    }
+
+    const guardCtx: GuardContext = { branch, baseBranch, worktree: cwd, canEdit: def.canEdit && Boolean(project) };
+
+    // --- Permissions -------------------------------------------------------------------
+    const ask = (kind: 'approval' | 'question', toolName: string, input: Record<string, unknown>, reason: string, signal: AbortSignal) =>
+      new Promise<PermissionResult>((resolve) => {
+        const request = createRequest(runId, kind, toolName, input, reason);
+        entry.pending.set(request.id, resolve);
+        updateRun(runId, { status: 'waiting' });
+        signal.addEventListener('abort', () => {
+          if (!entry.pending.has(request.id)) return;
+          entry.pending.delete(request.id);
+          resolveRequest(request.id, 'expired');
+          resolve({ behavior: 'deny', message: 'The run was stopped.', interrupt: true });
+        });
+      });
+
+    const canUseTool: CanUseTool = async (toolName, input, { signal, title, decisionReason, blockedPath }) => {
+      if (toolName === 'AskUserQuestion') {
+        const auto = autoAnswer(input, ticket.planReview);
+        if (auto) {
+          const request = createRequest(runId, 'question', toolName, input, 'Auto-answered (plan review is off for this ticket)');
+          resolveRequest(request.id, 'auto', { answers: auto });
+          log(runId, { kind: 'guard', text: `Auto-answered: ${Object.values(auto).join(', ')}` });
+          return { behavior: 'allow', updatedInput: { ...input, answers: auto } };
+        }
+        return ask('question', toolName, input, 'The agent has a question', signal);
+      }
+      const verdict = checkTool(toolName, input, guardCtx);
+      if (verdict.decision === 'deny') return { behavior: 'deny', message: verdict.reason };
+      if (verdict.decision === 'approval' || blockedPath) {
+        const reason = verdict.decision === 'approval' ? verdict.reason : title || decisionReason || `Access ${blockedPath}`;
+        return ask('approval', toolName, input, reason, signal);
+      }
+      return { behavior: 'allow', updatedInput: input };
+    };
+
+    // Runs before Claude Code's own permission rules, so a profile's "allow git push" setting can't skip approval.
+    const guardHook: HookCallback = async (hookInput) => {
+      if (hookInput.hook_event_name !== 'PreToolUse') return {};
+      const verdict = checkTool(hookInput.tool_name, (hookInput.tool_input ?? {}) as Record<string, unknown>, guardCtx);
+      if (verdict.decision === 'deny') {
+        log(runId, { kind: 'guard', text: `Blocked ${hookInput.tool_name}: ${verdict.reason}` });
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: verdict.reason } };
+      }
+      if (verdict.decision === 'approval') {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: verdict.reason } };
+      }
+      return {};
+    };
+
+    // --- Session -----------------------------------------------------------------------
+    const message = queuedMessages.get(runId);
+    queuedMessages.delete(runId);
+    const prompt = run.sessionId
+      ? message ?? 'Continue where you left off.'
+      : [ticketPrompt({ ticket, project, planReview: ticket.planReview }), message ? `\n\n## Note from the developer\n${message}` : ''].join('');
+    entry.input.push(prompt);
+
+    const q = query({
+      prompt: entry.input,
+      options: {
+        cwd,
+        env: { ...profileEnv(agency.profileDir), CLAUDE_AGENT_SDK_CLIENT_APP: `agent-dashboard/${VERSION}` },
+        pathToClaudeCodeExecutable: claude,
+        settingSources: ['user', 'project', 'local'],
+        systemPrompt: {
+          type: 'preset',
+          preset: 'claude_code',
+          append: systemAppend({ role: run.role, agency, agencyRules: agencyProse(rulesState.raw), branch, baseBranch, worktree: cwd }),
+        },
+        permissionMode: 'default',
+        canUseTool,
+        hooks: { PreToolUse: [{ hooks: [guardHook] }] },
+        abortController: entry.abort,
+        ...(run.sessionId ? { resume: run.sessionId } : {}),
+        stderr: (data) => {
+          stderrTail.push(...data.split('\n').filter(Boolean));
+          stderrTail.splice(0, Math.max(0, stderrTail.length - 20));
+        },
+      },
+    });
+    entry.query = q;
+    updateRun(runId, { status: 'running' });
+
+    let finalError: string | null = null;
+    for await (const msg of q) {
+      if (!getRun(runId).sessionId && 'session_id' in msg && msg.session_id) updateRun(runId, { sessionId: msg.session_id });
+      if (entry.stopped && msg.type === 'result') continue; // the interrupt's error result is expected noise
+      for (const line of toLogEntries(msg, cwd)) log(runId, line);
+      if (msg.type === 'result') {
+        updateRun(runId, {
+          costUsd: msg.total_cost_usd,
+          numTurns: msg.num_turns,
+          inputTokens: msg.usage.input_tokens + (msg.usage.cache_read_input_tokens ?? 0) + (msg.usage.cache_creation_input_tokens ?? 0),
+          outputTokens: msg.usage.output_tokens,
+          apiMs: msg.duration_api_ms,
+          ...(msg.subtype === 'success' && !msg.is_error ? { summary: msg.result } : {}),
+        });
+        // A "success" result can still carry is_error (e.g. an expired login) — treat that as a failure.
+        if (msg.subtype !== 'success') finalError = `${msg.subtype}${msg.errors?.length ? `: ${msg.errors.join('; ')}` : ''}`;
+        else finalError = msg.is_error ? msg.result || 'Claude Code reported an error' : null;
+        if (finalError && /authenticat|oauth|log ?in|401/i.test(finalError)) {
+          const cmd = agency.profileDir.endsWith('/.claude') ? 'claude' : `CLAUDE_CONFIG_DIR=${agency.profileDir} claude`;
+          finalError = `${agency.name}'s Claude login has expired or is invalid. Log in again: run "${cmd}" in a terminal, then /login. (${finalError})`;
+        }
+        // One turn per launch; follow-up messages resume the session.
+        entry.input.close();
+      }
+    }
+
+    if (shuttingDown) return; // abortAll() already marked it interrupted
+    if (entry.stopped) updateRun(runId, { status: 'stopped' });
+    else if (finalError) updateRun(runId, { status: 'failed', error: finalError });
+    else updateRun(runId, { status: 'completed' });
+  } catch (err) {
+    const message = (err as Error).message;
+    if (shuttingDown) return;
+    if (entry.stopped) {
+      updateRun(runId, { status: 'stopped' });
+    } else {
+      const detail = stderrTail.length ? `${message}\n${stderrTail.slice(-5).join('\n')}` : message;
+      log(runId, { kind: 'error', text: detail });
+      updateRun(runId, { status: 'failed', error: detail });
+    }
+  } finally {
+    for (const [requestId, resolve] of entry.pending) {
+      resolveRequest(requestId, 'expired');
+      resolve({ behavior: 'deny', message: 'The run ended.' });
+    }
+    active.delete(runId);
+    if (!shuttingDown) processQueue();
+  }
+}
+
+export function respondToRequest(requestId: string, body: { decision?: 'approve' | 'deny'; note?: string; answers?: Record<string, string> }) {
+  const request = getRequest(requestId);
+  if (request.status !== 'pending') throw new HttpError(409, 'This request was already handled');
+  const entry = active.get(request.runId);
+  const resolve = entry?.pending.get(requestId);
+  if (!entry || !resolve) {
+    resolveRequest(requestId, 'expired');
+    throw new HttpError(410, 'The run is no longer waiting for this — resume it to continue');
+  }
+  entry.pending.delete(requestId);
+
+  if (request.kind === 'question') {
+    if (!body.answers || !Object.keys(body.answers).length) throw new HttpError(400, 'Answer the question first');
+    resolveRequest(requestId, 'answered', { answers: body.answers, note: body.note });
+    log(request.runId, { kind: 'user', text: `Answered: ${Object.values(body.answers).join(', ')}${body.note ? ` — ${body.note}` : ''}` });
+    resolve({ behavior: 'allow', updatedInput: { ...request.input, answers: body.answers } });
+  } else if (body.decision === 'approve') {
+    resolveRequest(requestId, 'approved', { note: body.note });
+    log(request.runId, { kind: 'guard', text: `Approved: ${request.reason}` });
+    resolve({ behavior: 'allow', updatedInput: request.input });
+  } else {
+    resolveRequest(requestId, 'denied', { note: body.note });
+    log(request.runId, { kind: 'guard', text: `Denied: ${request.reason}${body.note ? ` — ${body.note}` : ''}` });
+    resolve({ behavior: 'deny', message: `The developer declined this.${body.note ? ` Their note: ${body.note}` : ''} Continue without it.` });
+  }
+  if (!entry.pending.size) updateRun(request.runId, { status: 'running' });
+  return getRequest(requestId);
+}
+
+/** Adds context to a live run, or resumes a finished one with the message. */
+export function sendMessage(runId: string, text: string): Run {
+  if (!text.trim()) throw new HttpError(400, 'Message is empty');
+  const run = getRun(runId);
+  const entry = active.get(runId);
+  log(runId, { kind: 'user', text });
+  if (entry) {
+    entry.input.push(text, 'now');
+    return run;
+  }
+  if (run.status === 'queued') throw new HttpError(409, 'The run has not started yet');
+  queuedMessages.set(runId, text);
+  updateRun(runId, { status: 'queued' });
+  processQueue();
+  return getRun(runId);
+}
+
+export function resumeRun(runId: string): Run {
+  const run = getRun(runId);
+  if (active.has(runId) || run.status === 'queued') throw new HttpError(409, 'Run is already active or queued');
+  queuedMessages.set(runId, undefined);
+  updateRun(runId, { status: 'queued' });
+  processQueue();
+  return getRun(runId);
+}
+
+export async function stopRun(runId: string): Promise<Run> {
+  const run = getRun(runId);
+  const entry = active.get(runId);
+  if (!entry) {
+    if (run.status === 'queued') return updateRun(runId, { status: 'stopped' });
+    throw new HttpError(409, 'Run is not active');
+  }
+  entry.stopped = true;
+  log(runId, { kind: 'info', text: 'Stopped by you' });
+  try {
+    await entry.query?.interrupt();
+  } catch {
+    // already finishing
+  }
+  entry.input.close();
+  entry.abort.abort();
+  return getRun(runId);
+}
+
+/** On shutdown: mark live runs interrupted so they can be resumed after a restart. */
+export function abortAll() {
+  shuttingDown = true;
+  for (const entry of active.values()) {
+    entry.abort.abort();
+    try {
+      updateRun(entry.runId, { status: 'interrupted', error: 'The runner stopped while this run was active. Resume it to continue.' });
+    } catch {
+      // database may already be closing
+    }
+  }
+}

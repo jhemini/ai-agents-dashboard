@@ -6,6 +6,8 @@ import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
 import { router } from './routes';
 import { SYNC_INTERVAL, syncAll } from './tickets/sync';
+import { abortAll, processQueue } from './runs/manager';
+import { expireStaleRuns } from './runs/store';
 import { detectTools } from './tools';
 
 const MCP_CHECK_INTERVAL = 30 * 60_000;
@@ -32,6 +34,8 @@ server.listen(PORT, HOST, async () => {
   console.log(`[runner] tools: ${found.map((t) => `${t.name}${t.found ? '' : ' (missing)'}`).join(', ')}`);
   emit('runner.started', { version: VERSION });
   seedAgencies();
+  expireStaleRuns();
+  processQueue();
   void checkAllMcp();
   setInterval(() => void checkAllMcp(), MCP_CHECK_INTERVAL).unref();
   setTimeout(() => void syncAll(), 3_000);
@@ -47,6 +51,7 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 });
 
 const shutdown = () => {
+  abortAll();
   server.close();
   server.closeAllConnections();
   process.exit(0);

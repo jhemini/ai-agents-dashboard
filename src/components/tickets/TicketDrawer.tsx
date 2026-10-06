@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ExternalLink, Frame, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { AlertTriangle, ExternalLink, Frame, Play, Trash2, X } from 'lucide-react';
 import {
   ATTENTION_LABELS,
   type AgencyWithProfile,
@@ -17,7 +19,54 @@ import { Button } from '../ui/button';
 import { Field, Select } from '../ui/field';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
+import { isActive, RunStatusBadge } from '../runs/runUi';
 import { CATEGORIES, PriorityIcon, SOURCE_LABEL } from './ticketUi';
+
+function AgentSection({ ticket, role, dirty }: { ticket: Ticket; role: string; dirty: boolean }) {
+  const router = useRouter();
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const run = ticket.run;
+  const busy = run && isActive(run.status);
+
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      const created = await runnerJson<{ id: string }>(`/tickets/${encodeURIComponent(ticket.id)}/runs`, 'POST', { role, message: note || undefined });
+      router.push(`/runs/${created.id}`);
+    } catch (err) {
+      setError((err as Error).message);
+      setStarting(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Agent</p>
+        {run && (
+          <Link href={`/runs/${run.id}`} className="flex items-center gap-2 text-xs text-slate-600 hover:underline">
+            <RunStatusBadge status={run.status} role={run.role} /> open run →
+          </Link>
+        )}
+      </div>
+      {!busy && (
+        <>
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Optional note for this run (only this run sees it)" />
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <div className="flex items-center gap-2">
+            <Button variant="primary" onClick={start} disabled={starting || dirty || !ticket.active}>
+              <Play className="w-4 h-4" /> {starting ? 'Starting…' : `Run ${role || 'dev'}`}
+            </Button>
+            {dirty && <span className="text-xs text-slate-500">Save your changes first</span>}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 const DEFAULT_ROLES = ['dev', 'qa', 'coo', 'client', 'growth'];
 const URL_PATTERN = /(https?:\/\/[^\s)<>\]]+)/g;
@@ -245,6 +294,8 @@ export function TicketDrawer({
             Review Dev&apos;s plan before it starts coding
           </label>
         </section>
+
+        <AgentSection ticket={ticket} role={role} dirty={Boolean(dirty)} />
 
         {ticket.figmaLinks.length > 0 && (
           <section className="space-y-1.5">

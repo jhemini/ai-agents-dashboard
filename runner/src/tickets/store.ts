@@ -5,6 +5,7 @@ import { emit } from '../events';
 import { HttpError } from '../http';
 import { listProjects } from '../projects';
 import { readRules } from '../rules';
+import { latestRunsByTicket } from '../runs/store';
 import { extractFigmaLinks, type NormalizedTicket } from './normalize';
 
 interface TicketRow {
@@ -38,16 +39,21 @@ interface TicketRow {
   project_type: string | null;
 }
 
-function attention(r: TicketRow, figma: string[]): AttentionReason[] {
+type LatestRuns = ReturnType<typeof latestRunsByTicket>;
+
+function attention(r: TicketRow, figma: string[], run: ReturnType<LatestRuns['get']>): AttentionReason[] {
   const reasons: AttentionReason[] = [];
+  if (run && (run.status === 'waiting' || run.pending > 0)) reasons.push('waiting_on_you');
+  if (run && (run.status === 'failed' || run.status === 'interrupted')) reasons.push('run_failed');
   if (!r.project_id) reasons.push('no_project');
   if ((r.role === 'dev' || r.role === 'qa') && r.project_type !== 'app' && figma.length === 0) reasons.push('no_figma');
   if (r.description.trim().length + r.brief.trim().length < 80) reasons.push('thin_brief');
   return reasons;
 }
 
-function toTicket(r: TicketRow): Ticket {
+function toTicket(r: TicketRow, runs: LatestRuns): Ticket {
   const figmaLinks = JSON.parse(r.figma_links) as string[];
+  const run = runs.get(r.id);
   return {
     id: r.id,
     agencyId: r.agency_id,
@@ -74,7 +80,8 @@ function toTicket(r: TicketRow): Ticket {
     role: r.role,
     brief: r.brief,
     planReview: Boolean(r.plan_review),
-    attention: r.active ? attention(r, figmaLinks) : [],
+    attention: r.active ? attention(r, figmaLinks, run) : [],
+    run: run ? { id: run.id, role: run.role, status: run.status, updatedAt: run.updated_at } : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -91,13 +98,14 @@ export function listTickets({ agencyId, includeInactive = false }: { agencyId?: 
   }
   if (!includeInactive) where.push('t.active = 1');
   const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(t.source_updated_at, t.updated_at) DESC`;
-  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map(toTicket);
+  const runs = latestRunsByTicket();
+  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map((r) => toTicket(r, runs));
 }
 
 export function getTicket(id: string): Ticket {
   const row = db.prepare(`${SELECT} WHERE t.id = ?`).get(id) as TicketRow | undefined;
   if (!row) throw new HttpError(404, 'Ticket not found');
-  return toTicket(row);
+  return toTicket(row, latestRunsByTicket());
 }
 
 /** Role a new ticket starts with: dev if the agency has it enabled, else its first enabled role. */

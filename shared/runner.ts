@@ -18,6 +18,8 @@ export interface RunnerHealth {
   dataDir: string;
   dbPath: string;
   tools: ToolStatus[];
+  /** Set when git is misconfigured in a way that breaks agent commits. */
+  gitProblem: string | null;
 }
 
 export type RunnerEventType =
@@ -35,7 +37,11 @@ export type RunnerEventType =
   | 'tickets.synced'
   | 'tickets.sync_failed'
   | 'ticket.saved'
-  | 'ticket.deleted';
+  | 'ticket.deleted'
+  | 'run.status'
+  | 'run.log'
+  | 'run.request'
+  | 'run.request_resolved';
 
 export interface RunnerEvent<P = Record<string, unknown>> {
   id: number;
@@ -203,12 +209,14 @@ export interface ProjectSuggestion {
 export type TicketOrigin = 'clickup' | 'jira' | 'manual';
 export type StatusCategory = 'todo' | 'in_progress' | 'review' | 'done';
 export type TicketPriority = 'urgent' | 'high' | 'normal' | 'low' | 'none';
-export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief';
+export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief' | 'waiting_on_you' | 'run_failed';
 
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   no_project: 'Not linked to a project',
   no_figma: 'No Figma link found',
   thin_brief: 'Brief looks too thin',
+  waiting_on_you: 'Agent is waiting for you',
+  run_failed: 'Agent run failed or was interrupted',
 };
 
 export interface Ticket {
@@ -239,6 +247,8 @@ export interface Ticket {
   brief: string;
   planReview: boolean;
   attention: AttentionReason[];
+  /** Latest agent run on this ticket, if any. */
+  run: RunSummary | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -251,4 +261,73 @@ export interface TicketSyncState {
   fetched: number;
   matched: number;
   syncing: boolean;
+}
+
+// --- Runs (Phase 3) ----------------------------------------------------------------
+
+export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'interrupted';
+
+export const ACTIVE_RUN_STATUSES: RunStatus[] = ['queued', 'starting', 'running', 'waiting'];
+
+export interface RunSummary {
+  id: string;
+  role: string;
+  status: RunStatus;
+  updatedAt: string;
+}
+
+export interface Run extends RunSummary {
+  ticketId: string;
+  agencyId: string;
+  projectId: string | null;
+  sessionId: string | null;
+  worktree: string | null;
+  branch: string | null;
+  baseBranch: string | null;
+  summary: string;
+  error: string | null;
+  costUsd: number;
+  numTurns: number;
+  inputTokens: number;
+  outputTokens: number;
+  apiMs: number;
+  /** Wall-clock ms spent working / waiting on you, from run_segments. */
+  workingMs: number;
+  waitingMs: number;
+  pendingRequests: number;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface RunWithTicket extends Run {
+  ticket: { key: string; title: string; url: string };
+}
+
+export type RunLogKind = 'text' | 'tool' | 'tool_result' | 'user' | 'info' | 'error' | 'guard';
+
+export interface RunLogPayload {
+  kind: RunLogKind;
+  text: string;
+  tool?: string;
+  isError?: boolean;
+}
+
+export interface RunRequest {
+  id: string;
+  runId: string;
+  kind: 'approval' | 'question';
+  toolName: string;
+  input: Record<string, unknown>;
+  reason: string;
+  status: 'pending' | 'approved' | 'denied' | 'answered' | 'expired' | 'auto';
+  response: Record<string, unknown> | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface RunDiff {
+  commits: { sha: string; subject: string }[];
+  files: { path: string; added: number; removed: number }[];
+  uncommitted: string[];
 }

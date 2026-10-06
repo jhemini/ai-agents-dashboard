@@ -24,6 +24,8 @@ Next.js UI (localhost:3000)  ──HTTP + SSE──▶  Runner (localhost:3001)
 - **Connectors**: the runner runs `claude mcp list` as each profile every 30 minutes and flags anything you'd connected before that now needs re-authenticating.
 - **Projects** are local repos linked to an agency, suggested from each profile's Claude history.
 - **Integrations**: ClickUp / Jira / Slack tokens per agency, stored in the Keychain and testable from the UI.
+- **Runs**: "Run" on a ticket starts a real Claude Code session (Claude Agent SDK) as that agency's profile, so its login, skills, MCPs, CLAUDE.md and settings all apply. Each ticket gets its own git worktree under `~/.agent-dashboard/worktrees/` on the ticket's branch (an existing branch with the ticket ID, or a new one from the fetched base branch), so your own checkout is never touched. You can add context while it runs, answer its questions, and approve or deny guarded actions; follow-ups resume the same session. Each role runs one ticket at a time per agency (`concurrency` in AGENCY.md); extra runs queue.
+- **Guardrails** (`runner/src/runs/guards.ts`, enforced in a PreToolUse hook so profile allow-rules can't skip them): `git push`, `gh pr create`, `shopify theme push/share`, destructive git and MCP writes to ClickUp/Jira/Slack/Shopify/Figma need your approval. Pushing to main/base, publishing or deleting themes, app deploys, merging PRs, committing on protected branches, switching branches inside a worktree and global git config changes are refused outright. Review roles (QA, COO, Client, Growth) can't edit or commit.
 - **Tickets**: every 5 minutes (or "Sync now") the runner pulls open tickets assigned to you from each agency's ClickUp/Jira and keeps those whose status is in `AGENCY.md`'s `pick_statuses` (all of them if there's no rules file yet). Tickets that leave your queue become inactive, not deleted. Your own fields (project, AI role, extra brief, plan review) are never overwritten by a sync. Projects are auto-linked when the ClickUp list / Jira project clearly matches one. Manual tickets cover requests from Slack, email or calls.
 
 ## Running
@@ -32,8 +34,10 @@ Requires Node 22+ (uses the built-in `node:sqlite`) on macOS (uses the Keychain)
 
 ```bash
 npm install
-npm run dev          # UI + runner together
+npm run dev          # UI + runner together (use this day to day)
 ```
+
+`npm run dev:watch` restarts the runner whenever its code changes. Only use it when working on the dashboard itself: a restart interrupts any agent runs in progress (you can resume them).
 
 Other scripts:
 
@@ -55,8 +59,8 @@ Environment overrides (all optional): `AGENT_DASHBOARD_DIR` (data folder), `RUNN
 | 0 | Runner, SQLite, live events, Keychain secrets | ✅ done |
 | 1 | Agencies (Claude profiles), Projects, AGENCY.md rules, integrations | ✅ done |
 | 2 | Ticket hub (ClickUp + Jira sync, board/list, manual tickets) | ✅ done |
-| 3 | Agent runs (Claude Agent SDK) | next |
-| 4 | QA + theme previews | |
+| 3 | Agent runs (Claude Agent SDK, worktrees, guardrails, approvals) | ✅ done |
+| 4 | QA + theme previews | next |
 | 5 | Auto-dispatch | |
 | 6 | Reports + audit | |
 | 7 | Slack watch | |

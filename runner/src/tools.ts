@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ToolStatus } from '../../shared/runner';
+import { gitConfigProblem } from './runs/worktree';
 
 const run = promisify(execFile);
 
@@ -38,10 +39,12 @@ async function detect(name: string, args: string[]): Promise<ToolStatus> {
 }
 
 let cached: ToolStatus[] = [];
+let gitIssue: string | null = null;
 
 export async function detectTools() {
-  cached = await Promise.all(TOOLS.map((t) => detect(t.name, t.args)));
+  [cached, gitIssue] = await Promise.all([Promise.all(TOOLS.map((t) => detect(t.name, t.args))), gitConfigProblem()]);
   return cached;
 }
 
 export const tools = () => cached;
+export const gitProblem = () => gitIssue;

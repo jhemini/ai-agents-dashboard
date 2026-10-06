@@ -139,3 +139,23 @@ export function useRunnerData<T>(path: string | null, refreshOn: string[] = []) 
 
   return { data, error, loading: data === null && error === null, reload, setData };
 }
+
+/** A run's log: history from the events table, then live lines as they stream in. */
+export function useRunLog(runId: string) {
+  const [events, setEvents] = useState<RunnerEvent[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    runnerFetch<RunnerEvent[]>(`/events?runId=${encodeURIComponent(runId)}&limit=500`)
+      .then((initial) => !cancelled && setEvents((prev) => mergeEvents(initial, prev, 2000)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  useRunnerSubscription(['run.'], (event) => {
+    if (event.runId === runId) setEvents((prev) => mergeEvents(prev, [event], 2000));
+  });
+  return events;
+}

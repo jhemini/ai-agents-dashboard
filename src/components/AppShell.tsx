@@ -26,7 +26,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: '/', label: 'Overview', icon: Activity },
   { href: '/tickets', label: 'Tickets', icon: Ticket },
-  { href: '/agents', label: 'Agents', icon: Bot, phase: 3 },
+  { href: '/agents', label: 'Agents', icon: Bot },
   { href: '/agencies', label: 'Agencies', icon: Building2 },
   { href: '/projects', label: 'Projects', icon: FolderGit2 },
   { href: '/reports', label: 'Reports', icon: BarChart3, phase: 6 },

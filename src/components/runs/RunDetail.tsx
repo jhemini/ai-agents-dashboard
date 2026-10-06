@@ -1,0 +1,200 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { ArrowLeft, Copy, ExternalLink, GitBranch, GitCommit, Play, Send, Square } from 'lucide-react';
+import type { AgencyWithProfile, Run, RunDiff, RunRequest, Ticket } from '../../../shared/runner';
+import { runnerJson, useRunLog, useRunnerData } from '@/lib/runner';
+import { AgencyDot } from '../agencies/AgencyList';
+import { Button } from '../ui/button';
+import { Card } from '../ui/card';
+import { Textarea } from '../ui/textarea';
+import { RequestCard } from './RequestCard';
+import { RunLog } from './RunLog';
+import { formatDuration, isActive, RunStatusBadge } from './runUi';
+
+type RunDetailData = Run & { ticket: Ticket; requests: RunRequest[] };
+
+function DiffCard({ runId, live }: { runId: string; live: boolean }) {
+  const { data: diff, reload } = useRunnerData<RunDiff>(`/runs/${runId}/diff`, ['run.status']);
+  if (!diff) return null;
+  const added = diff.files.reduce((n, f) => n + f.added, 0);
+  const removed = diff.files.reduce((n, f) => n + f.removed, 0);
+  return (
+    <Card
+      title="Changes on this branch"
+      actions={
+        live && (
+          <Button size="sm" variant="ghost" onClick={reload}>
+            Refresh
+          </Button>
+        )
+      }
+    >
+      {diff.commits.length === 0 && diff.files.length === 0 && diff.uncommitted.length === 0 ? (
+        <p className="text-sm text-slate-400">No changes yet.</p>
+      ) : (
+        <div className="space-y-3 text-xs">
+          {diff.commits.length > 0 && (
+            <ul className="space-y-1">
+              {diff.commits.map((c) => (
+                <li key={c.sha} className="flex gap-2">
+                  <GitCommit className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="font-mono text-slate-400">{c.sha}</span>
+                  <span className="text-slate-800">{c.subject}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {diff.files.length > 0 && (
+            <div>
+              <p className="text-slate-500 mb-1">
+                {diff.files.length} files · <span className="text-green-700">+{added}</span> <span className="text-red-600">−{removed}</span>
+              </p>
+              <ul className="font-mono space-y-0.5">
+                {diff.files.map((f) => (
+                  <li key={f.path} className="flex gap-2">
+                    <span className="text-green-700 w-10 text-right">+{f.added}</span>
+                    <span className="text-red-600 w-10 text-right">−{f.removed}</span>
+                    <span className="text-slate-700 truncate">{f.path}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {diff.uncommitted.length > 0 && (
+            <p className="text-amber-700">
+              {diff.uncommitted.length} uncommitted change{diff.uncommitted.length > 1 ? 's' : ''} in the worktree
+            </p>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function RunDetail({ id }: { id: string }) {
+  const { data: run, error } = useRunnerData<RunDetailData>(`/runs/${id}`, ['run.']);
+  const { data: agencies } = useRunnerData<AgencyWithProfile[]>('/agencies');
+  const events = useRunLog(id);
+  const [message, setMessage] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  if (error) return <p className="p-8 text-sm text-red-600">{error}</p>;
+  if (!run) return <p className="p-8 text-sm text-slate-400">Loading…</p>;
+
+  const agency = agencies?.find((a) => a.id === run.agencyId);
+  const live = isActive(run.status);
+  const pending = run.requests.filter((r) => r.status === 'pending');
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError((err as Error).message);
+    }
+  };
+
+  const send = () =>
+    act(async () => {
+      await runnerJson(`/runs/${id}/message`, 'POST', { text: message });
+      setMessage('');
+    });
+
+  return (
+    <div className="p-8 space-y-6">
+      <Link href={`/tickets`} className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700">
+        <ArrowLeft className="w-3.5 h-3.5" /> Tickets
+      </Link>
+
+      <header className="flex flex-wrap items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            {agency && <AgencyDot color={agency.color} />}
+            <span>{agency?.name}</span>
+            <span>·</span>
+            <span className="font-mono">{run.ticket.key}</span>
+            {run.ticket.url && (
+              <a href={run.ticket.url} target="_blank" rel="noreferrer" className="hover:text-slate-700">
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+          <h1 className="mt-1 text-xl font-semibold text-slate-900">{run.ticket.title}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+            <RunStatusBadge status={run.status} role={run.role} />
+            {run.branch && (
+              <span className="flex items-center gap-1 font-mono">
+                <GitBranch className="w-3.5 h-3.5" /> {run.branch}
+              </span>
+            )}
+            {run.worktree && (
+              <button className="flex items-center gap-1 hover:text-slate-700" onClick={() => navigator.clipboard?.writeText(run.worktree!)} title="Copy worktree path">
+                <Copy className="w-3.5 h-3.5" /> worktree
+              </button>
+            )}
+            <span>working {formatDuration(run.workingMs)}</span>
+            {run.waitingMs > 0 && <span>waiting on you {formatDuration(run.waitingMs)}</span>}
+            {run.numTurns > 0 && <span>{run.numTurns} turns</span>}
+            {run.costUsd > 0 && <span title="Claude Code's estimate; on a subscription this counts toward your usage limits">~${run.costUsd.toFixed(2)}</span>}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          {live ? (
+            <Button onClick={() => act(() => runnerJson(`/runs/${id}/stop`, 'POST'))}>
+              <Square className="w-4 h-4" /> Stop
+            </Button>
+          ) : (
+            <Button onClick={() => act(() => runnerJson(`/runs/${id}/resume`, 'POST'))}>
+              <Play className="w-4 h-4" /> {run.sessionId ? 'Resume' : 'Retry'}
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {actionError && <p className="text-sm text-red-600">{actionError}</p>}
+      {run.error && !live && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 whitespace-pre-wrap">{run.error}</div>}
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+        <div className="space-y-4">
+          {pending.map((r) => (
+            <RequestCard key={r.id} request={r} onDone={() => {}} />
+          ))}
+          <Card title="Activity" bodyClassName="p-4">
+            <RunLog events={events} live={live} />
+          </Card>
+          <div className="flex gap-2 items-end">
+            <Textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && message.trim()) send();
+              }}
+              rows={2}
+              placeholder={live ? 'Add context or redirect the agent… (⌘↵ to send)' : 'Send a follow-up — resumes the same session (⌘↵)'}
+            />
+            <Button variant="primary" onClick={send} disabled={!message.trim()}>
+              <Send className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          {run.summary && (
+            <Card title="Agent summary">
+              <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">{run.summary}</p>
+            </Card>
+          )}
+          {run.worktree && <DiffCard runId={id} live={live} />}
+          <Card title="Nothing leaves your machine without you">
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Agents commit locally on <span className="font-mono">{run.branch ?? 'the ticket branch'}</span> only. Pushing, PRs, theme pushes/publishing and posts
+              to ClickUp, Jira or Slack pause here for your approval; pushing to {run.baseBranch ?? 'main'}, publishing themes and merging are always refused.
+            </p>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

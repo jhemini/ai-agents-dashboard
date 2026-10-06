@@ -112,6 +112,59 @@ const MIGRATIONS: string[] = [
     matched        INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  -- One run = one Claude Code session for one ticket in one role. Follow-ups resume the same session.
+  CREATE TABLE runs (
+    id              TEXT PRIMARY KEY,
+    ticket_id       TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    agency_id       TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+    project_id      TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    role            TEXT NOT NULL,
+    status          TEXT NOT NULL,     -- queued | starting | running | waiting | completed | failed | stopped | interrupted
+    session_id      TEXT,
+    worktree        TEXT,
+    branch          TEXT,
+    base_branch     TEXT,
+    summary         TEXT NOT NULL DEFAULT '',
+    error           TEXT,
+    cost_usd        REAL NOT NULL DEFAULT 0,
+    num_turns       INTEGER NOT NULL DEFAULT 0,
+    input_tokens    INTEGER NOT NULL DEFAULT 0,
+    output_tokens   INTEGER NOT NULL DEFAULT 0,
+    api_ms          INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    started_at      TEXT,
+    ended_at        TEXT,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX runs_ticket ON runs(ticket_id);
+  CREATE INDEX runs_status ON runs(status);
+
+  -- Approvals (guarded tool calls) and questions (AskUserQuestion) waiting on you.
+  CREATE TABLE run_requests (
+    id          TEXT PRIMARY KEY,
+    run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,         -- approval | question
+    tool_name   TEXT NOT NULL,
+    input       TEXT NOT NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL,         -- pending | approved | denied | answered | expired | auto
+    response    TEXT,
+    created_at  TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE INDEX run_requests_run ON run_requests(run_id, status);
+
+  -- Wall-clock time per phase, for the time reports.
+  CREATE TABLE run_segments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    phase      TEXT NOT NULL,          -- queued | working | waiting
+    started_at TEXT NOT NULL,
+    ended_at   TEXT
+  );
+  CREATE INDEX run_segments_run ON run_segments(run_id);
+  `,
 ];
 
 function migrate(db: DatabaseSync) {
