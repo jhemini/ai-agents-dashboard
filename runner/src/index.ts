@@ -5,6 +5,7 @@ import { emit } from './events';
 import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
 import { router } from './routes';
+import { SYNC_INTERVAL, syncAll } from './tickets/sync';
 import { detectTools } from './tools';
 
 const MCP_CHECK_INTERVAL = 30 * 60_000;
@@ -33,6 +34,8 @@ server.listen(PORT, HOST, async () => {
   seedAgencies();
   void checkAllMcp();
   setInterval(() => void checkAllMcp(), MCP_CHECK_INTERVAL).unref();
+  setTimeout(() => void syncAll(), 3_000);
+  setInterval(() => void syncAll(), SYNC_INTERVAL).unref();
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {

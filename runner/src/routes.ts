@@ -32,6 +32,16 @@ import {
 } from './projects';
 import { readRules, rulesTemplate, writeRules } from './rules';
 import { deleteSecret, listSecrets, SECRET_NAME, setSecret } from './secrets';
+import {
+  createManualTicket,
+  deleteTicket,
+  getTicket,
+  listTickets,
+  type ManualTicketInput,
+  type TicketUpdate,
+  updateTicket,
+} from './tickets/store';
+import { syncAgency, syncAll, syncStates } from './tickets/sync';
 import { tools } from './tools';
 
 const startedAt = new Date();
@@ -164,5 +174,34 @@ router.put('/projects/:id', async (req, _res, { id }) => updateProject(id, await
 
 router.delete('/projects/:id', (_req, _res, { id }) => {
   deleteProject(id);
+  return { ok: true };
+});
+
+// --- Tickets -----------------------------------------------------------------
+
+router.get('/tickets', (_req, _res, _params, url) =>
+  listTickets({
+    agencyId: url.searchParams.get('agencyId') ?? undefined,
+    includeInactive: url.searchParams.get('inactive') === '1',
+  })
+);
+
+router.get('/tickets/sync', () => syncStates());
+
+router.post('/tickets/sync', async (_req, _res, _params, url) => {
+  const agencyId = url.searchParams.get('agencyId');
+  if (agencyId) return [await syncAgency(agencyId)];
+  await syncAll();
+  return syncStates();
+});
+
+router.post('/tickets', async (req) => createManualTicket(await readJson<ManualTicketInput>(req)));
+
+router.get('/tickets/:id', (_req, _res, { id }) => getTicket(id));
+
+router.put('/tickets/:id', async (req, _res, { id }) => updateTicket(id, await readJson<TicketUpdate>(req)));
+
+router.delete('/tickets/:id', (_req, _res, { id }) => {
+  deleteTicket(id);
   return { ok: true };
 });

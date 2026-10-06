@@ -117,7 +117,7 @@ Prose rules: QA expectations, client quirks, who to ping, etc.
 |---|---|---|---|
 | 0 ✅ | Foundation | Runner process, SQLite (built-in node:sqlite), SSE event stream, `npm run dev` starts both, secrets in macOS Keychain, old board removed | UI shows runner health + live events |
 | 1 ✅ | Profiles & Projects | Detect `~/.claude-*`, show account / MCPs / skills / needs-auth, add a profile, register repos (with suggestions from each profile's history), `AGENCY.md` editor | All 4 profiles and their repos listed and editable |
-| 2 | **Ticket hub** | ClickUp + Jira sync, unified Tickets page (filter by agency, status, assignee, role, agent), manual assign, edit brief, map to project | All your assigned tickets in one view |
+| 2 ✅ | **Ticket hub** | ClickUp + Jira sync, unified Tickets page (filter by agency, status, assignee, role, agent), manual assign, edit brief, map to project | All your assigned tickets in one view |
 | 3 | Runs | Agent SDK sessions, live log, input box, question and approval cards, branch/worktree handling, guardrails | One ticket goes from Dev to local commit end to end |
 | 4 | QA + previews | Theme dev manager, Quinn Figma-vs-preview QA, Dev↔QA loop | Ticket reaches "ready for you" with a QA report |
 | 5 | Auto-dispatch | Rules + COO triage, queue, concurrency, usage-limit pause | Hands-off pickup per agency |
@@ -163,4 +163,6 @@ Entered in the dashboard (Settings → Agency → Integrations) and stored by th
 | Hosted / multi-user | Planned separately |
 | Agency = profile | One agency per Claude profile dir; seeded from `~/.claude*` on first run; new agencies can create `~/.claude-<name>` (login once via terminal) |
 | MCP status | `claude mcp list` per profile every 30 min; "needs reconnect" = needs auth AND previously connected (or local/plugin) |
+| Ticket sync | REST, assigned-to-me + unresolved, filtered locally by `pick_statuses` (avoids JQL failures on unknown statuses); every 5 min; inactive instead of deleted |
+| Ticket attention (Phase 2) | no project linked, no Figma link (dev/qa on non-app projects), thin brief; run-based reasons arrive in Phase 3 |
 | SuperCo skills | `dev-workflow`, `/start-task` and `/summarize-branch` switched from ClickUp to Jira (2026-10-06) |

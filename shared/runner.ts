@@ -31,7 +31,11 @@ export type RunnerEventType =
   | 'project.saved'
   | 'project.deleted'
   | 'mcp.checked'
-  | 'mcp.needs_reconnect';
+  | 'mcp.needs_reconnect'
+  | 'tickets.synced'
+  | 'tickets.sync_failed'
+  | 'ticket.saved'
+  | 'ticket.deleted';
 
 export interface RunnerEvent<P = Record<string, unknown>> {
   id: number;
@@ -192,4 +196,59 @@ export interface ProjectSuggestion {
   suggestedAgencyId: string | null;
   seenInProfiles: string[];
   detection: ProjectDetection;
+}
+
+// --- Tickets (Phase 2) -----------------------------------------------------------
+
+export type TicketOrigin = 'clickup' | 'jira' | 'manual';
+export type StatusCategory = 'todo' | 'in_progress' | 'review' | 'done';
+export type TicketPriority = 'urgent' | 'high' | 'normal' | 'low' | 'none';
+export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief';
+
+export const ATTENTION_LABELS: Record<AttentionReason, string> = {
+  no_project: 'Not linked to a project',
+  no_figma: 'No Figma link found',
+  thin_brief: 'Brief looks too thin',
+};
+
+export interface Ticket {
+  id: string;
+  agencyId: string;
+  source: TicketOrigin;
+  externalId: string;
+  key: string;
+  title: string;
+  description: string;
+  status: string;
+  statusCategory: StatusCategory;
+  priority: TicketPriority;
+  issueType: string;
+  assignees: string[];
+  tags: string[];
+  container: string;
+  url: string;
+  dueAt: string | null;
+  figmaLinks: string[];
+  sourceUpdatedAt: string | null;
+  active: boolean;
+  syncedAt: string | null;
+  // Local fields — yours, never overwritten by a sync.
+  projectId: string | null;
+  projectSource: 'none' | 'auto' | 'manual';
+  role: string;
+  brief: string;
+  planReview: boolean;
+  attention: AttentionReason[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketSyncState {
+  agencyId: string;
+  source: TicketSource;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  fetched: number;
+  matched: number;
+  syncing: boolean;
 }

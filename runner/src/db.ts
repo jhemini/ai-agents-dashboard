@@ -69,6 +69,49 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (agency_id, key)
   );
   `,
+  `
+  -- Source fields are overwritten on every sync; local fields (project, role, brief…) never are.
+  CREATE TABLE tickets (
+    id                TEXT PRIMARY KEY,           -- "<source>:<externalId>" or "manual:<n>"
+    agency_id         TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+    source            TEXT NOT NULL,              -- clickup | jira | manual
+    external_id       TEXT NOT NULL,
+    key               TEXT NOT NULL,              -- DEV-123, SC-12, 869drtppx…
+    title             TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL DEFAULT '',
+    status_category   TEXT NOT NULL DEFAULT 'todo',
+    priority          TEXT NOT NULL DEFAULT 'none',
+    issue_type        TEXT NOT NULL DEFAULT '',
+    assignees         TEXT NOT NULL DEFAULT '[]',
+    tags              TEXT NOT NULL DEFAULT '[]',
+    container         TEXT NOT NULL DEFAULT '',   -- ClickUp space/folder/list or Jira project
+    url               TEXT NOT NULL DEFAULT '',
+    due_at            TEXT,
+    figma_links       TEXT NOT NULL DEFAULT '[]',
+    source_updated_at TEXT,
+    active            INTEGER NOT NULL DEFAULT 1, -- 0 = no longer assigned/in a pick status
+    synced_at         TEXT,
+
+    project_id        TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    project_source    TEXT NOT NULL DEFAULT 'none', -- none | auto | manual
+    role              TEXT NOT NULL DEFAULT '',
+    brief             TEXT NOT NULL DEFAULT '',
+    plan_review       INTEGER NOT NULL DEFAULT 0,
+
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+  CREATE INDEX tickets_agency ON tickets(agency_id, active);
+
+  CREATE TABLE ticket_sync (
+    agency_id      TEXT PRIMARY KEY REFERENCES agencies(id) ON DELETE CASCADE,
+    last_synced_at TEXT,
+    last_error     TEXT,
+    fetched        INTEGER NOT NULL DEFAULT 0,
+    matched        INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

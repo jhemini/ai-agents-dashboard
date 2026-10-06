@@ -10,7 +10,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p runner"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p runner",
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx --test runner/test/*.test.ts runner/test/*.test.mts"
   },
   "dependencies": {
     "clsx": "^2.1.1",

@@ -24,6 +24,7 @@ Next.js UI (localhost:3000)  ──HTTP + SSE──▶  Runner (localhost:3001)
 - **Connectors**: the runner runs `claude mcp list` as each profile every 30 minutes and flags anything you'd connected before that now needs re-authenticating.
 - **Projects** are local repos linked to an agency, suggested from each profile's Claude history.
 - **Integrations**: ClickUp / Jira / Slack tokens per agency, stored in the Keychain and testable from the UI.
+- **Tickets**: every 5 minutes (or "Sync now") the runner pulls open tickets assigned to you from each agency's ClickUp/Jira and keeps those whose status is in `AGENCY.md`'s `pick_statuses` (all of them if there's no rules file yet). Tickets that leave your queue become inactive, not deleted. Your own fields (project, AI role, extra brief, plan review) are never overwritten by a sync. Projects are auto-linked when the ClickUp list / Jira project clearly matches one. Manual tickets cover requests from Slack, email or calls.
 
 ## Running
 
@@ -42,6 +43,7 @@ Other scripts:
 | `npm run dev:runner` | Runner only, restarts on file changes |
 | `npm run runner` | Runner without watch mode |
 | `npm run typecheck` | Type-checks UI and runner |
+| `npm test` | Runner unit tests (node:test) |
 | `npm run lint` | ESLint |
 
 Environment overrides (all optional): `AGENT_DASHBOARD_DIR` (data folder), `RUNNER_PORT`, `RUNNER_ALLOWED_ORIGINS`, `NEXT_PUBLIC_RUNNER_URL`.
@@ -52,8 +54,8 @@ Environment overrides (all optional): `AGENT_DASHBOARD_DIR` (data folder), `RUNN
 |---|---|---|
 | 0 | Runner, SQLite, live events, Keychain secrets | ✅ done |
 | 1 | Agencies (Claude profiles), Projects, AGENCY.md rules, integrations | ✅ done |
-| 2 | Ticket hub (ClickUp + Jira) | next |
-| 3 | Agent runs (Claude Agent SDK) | |
+| 2 | Ticket hub (ClickUp + Jira sync, board/list, manual tickets) | ✅ done |
+| 3 | Agent runs (Claude Agent SDK) | next |
 | 4 | QA + theme previews | |
 | 5 | Auto-dispatch | |
 | 6 | Reports + audit | |
