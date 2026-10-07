@@ -18,6 +18,7 @@ const KIND_LABEL: Record<McpServerStatus['kind'], string> = {
 
 function StateIcon({ server }: { server: McpServerStatus }) {
   if (server.state === 'connected') return <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />;
+  if (server.state === 'failed') return <XCircle className="w-4 h-4 text-red-500 shrink-0" />;
   if (server.needsReconnect) return <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />;
   if (server.state === 'needs_auth') return <span className="w-4 h-4 shrink-0 rounded-full border border-slate-300" />;
   return <XCircle className="w-4 h-4 text-red-500 shrink-0" />;
@@ -86,6 +87,8 @@ export function McpPanel({ agency }: { agency: AgencyDetailData }) {
                     <span className="ml-auto shrink-0">
                       {s.state === 'connected' ? (
                         <Badge variant="success">Connected</Badge>
+                      ) : s.state === 'failed' ? (
+                        <Badge variant="error">Failed</Badge>
                       ) : s.needsReconnect ? (
                         <Badge variant="warning">Reconnect</Badge>
                       ) : s.state === 'needs_auth' ? (

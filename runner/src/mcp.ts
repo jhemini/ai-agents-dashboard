@@ -4,7 +4,10 @@ import { promisify } from 'node:util';
 import type { McpServerStatus, McpState } from '../../shared/runner';
 import { db } from './db';
 import { emit } from './events';
-import { accountFile, HOME } from './paths';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DATA_DIR } from './config';
+import { accountFile } from './paths';
 import { tools } from './tools';
 
 const run = promisify(execFile);
@@ -35,7 +38,10 @@ function withReconnect(rows: McpRow[], configDir: string): McpServerStatus[] {
     checkedAt: r.checked_at,
     // Org-provided connectors you never used also report "needs auth" — only flag ones you'd connected before,
     // plus any local/plugin server you configured yourself.
-    needsReconnect: r.state === 'needs_auth' && (r.kind !== 'connector' || ever.has(r.name)),
+    needsReconnect:
+      (r.state === 'needs_auth' && (r.kind !== 'connector' || ever.has(r.name))) ||
+      // A local/plugin server you configured that fails to start (bad token, missing env var) needs fixing too.
+      (r.state === 'failed' && r.kind !== 'connector'),
   }));
 }
 
@@ -56,7 +62,7 @@ export function cachedMcp(configDir: string): { servers: McpServerStatus[]; chec
 export function parseMcpList(output: string, checkedAt: string): McpRow[] {
   const rows: McpRow[] = [];
   for (const line of output.split('\n')) {
-    const m = /^(.+?): (.+) - ([✔✓!✗×].*)$/.exec(line.trim());
+    const m = /^(.+?): (.+?) - ([✔✓!✗✘×].*)$/.exec(line.trim());
     if (!m) continue;
     const [, name, target, status] = m;
     const state: McpState = /connected/i.test(status) && !/fail/i.test(status)
@@ -82,7 +88,11 @@ export function checkMcp(configDir: string, env: NodeJS.ProcessEnv): Promise<Mcp
     if (!claude) throw new Error('claude CLI not found');
 
     const before = new Set(cachedMcp(configDir).servers.filter((s) => s.needsReconnect).map((s) => s.name));
-    const { stdout } = await run(claude, ['mcp', 'list'], { env, cwd: HOME, timeout: 120_000, maxBuffer: 4_000_000 });
+    // Check from a neutral folder: running in $HOME would also load MCP servers scoped to the home folder only,
+    // which agent runs (started in a worktree) never see — and flag them as needing reconnects.
+    const cwd = join(DATA_DIR, 'mcp-check');
+    mkdirSync(cwd, { recursive: true });
+    const { stdout } = await run(claude, ['mcp', 'list'], { env, cwd, timeout: 120_000, maxBuffer: 4_000_000 });
     const checkedAt = new Date().toISOString();
     const rows = parseMcpList(stdout, checkedAt);
 
