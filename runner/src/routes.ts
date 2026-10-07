@@ -117,7 +117,12 @@ router.get('/agencies/:id', (_req, _res, { id }) => ({
   integrationSettings: integrationSettings(id),
 }));
 
-router.put('/agencies/:id', async (req, _res, { id }) => updateAgency(id, await readJson<AgencyInput>(req)));
+router.put('/agencies/:id', async (req, _res, { id }) => {
+  const before = getAgency(id).ticketSource;
+  const agency = updateAgency(id, await readJson<AgencyInput>(req));
+  if (agency.ticketSource !== before) void syncAgency(id);
+  return agency;
+});
 
 router.delete('/agencies/:id', async (_req, _res, { id }) => {
   await deleteAgency(id);
@@ -139,6 +144,7 @@ router.put('/agencies/:id/rules', async (req, _res, { id }) => {
   try {
     const state = writeRules(getAgency(id).profileDir, raw);
     emit('agency.rules_saved', { id });
+    void syncAgency(id); // pick_statuses may have changed
     return state;
   } catch (err) {
     if (err instanceof HttpError) throw err;
@@ -149,6 +155,8 @@ router.put('/agencies/:id/rules', async (req, _res, { id }) => {
 router.put('/agencies/:id/integrations/:kind', async (req, _res, { id, kind }) => {
   const { values } = await readJson<{ values?: Record<string, string> }>(req);
   await saveIntegration(id, kind as IntegrationKind, values ?? {});
+  // New ticket credentials: pull tickets now instead of waiting for the next 5-minute sync.
+  if (getAgency(id).ticketSource === kind) void syncAgency(id);
   return { states: integrationStates(id), settings: integrationSettings(id) };
 });
 
