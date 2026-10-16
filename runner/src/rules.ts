@@ -6,6 +6,12 @@ import { RULES_FILE } from './profiles';
 
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n?/;
 
+/** QA pipeline settings with defaults: auto QA on unless disabled or "qa" isn't an enabled role; 2 rounds. */
+export function qaSettings(rules: AgencyRules | null): { auto: boolean; maxRounds: number } {
+  const rolesAllowQa = rules?.roles ? rules.roles.includes('qa') : true;
+  return { auto: rules?.qa?.auto ?? rolesAllowQa, maxRounds: Math.max(1, rules?.qa?.max_rounds ?? 2) };
+}
+
 export function rulesPath(profileDir: string) {
   return join(profileDir, RULES_FILE);
 }
@@ -79,6 +85,10 @@ plan_review: false            # true = Dev waits for you to approve its plan bef
 branching:
   base: main
   format: "{type}/{id}-{slug}"
+
+qa:
+  auto: true                  # queue a QA double-check when a Dev run finishes with new commits
+  max_rounds: 2               # failed QA rounds sent back to Dev before it stops and flags you
 ---
 
 # ${agency.name} — agency rules

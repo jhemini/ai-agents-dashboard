@@ -32,6 +32,7 @@ interface ProjectRow {
   theme_password_secret: string;
   workspace_mode: WorkspaceMode;
   keep_files: string;
+  share_files: string;
   brief: string;
   created_at: string;
   updated_at: string;
@@ -49,6 +50,7 @@ const toProject = (r: ProjectRow): Project => ({
   themePasswordSecret: r.theme_password_secret,
   workspaceMode: r.workspace_mode,
   keepFiles: parseKeepFiles(r.keep_files),
+  shareFiles: parseKeepFiles(r.share_files),
   brief: r.brief,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -178,6 +180,7 @@ export interface ProjectInput {
   themePasswordSecret?: string;
   workspaceMode?: WorkspaceMode;
   keepFiles?: string[] | string;
+  shareFiles?: string[] | string;
   brief?: string;
 }
 
@@ -237,8 +240,8 @@ export async function createProject(input: ProjectInput): Promise<Project> {
     now,
     now
   );
-  if (input.workspaceMode || input.keepFiles !== undefined) {
-    return updateProject(id, { workspaceMode: input.workspaceMode, keepFiles: input.keepFiles });
+  if (input.workspaceMode || input.keepFiles !== undefined || input.shareFiles !== undefined) {
+    return updateProject(id, { workspaceMode: input.workspaceMode, keepFiles: input.keepFiles, shareFiles: input.shareFiles });
   }
   emit('project.saved', { id, created: true });
   return getProject(id);
@@ -250,7 +253,7 @@ export function updateProject(id: string, input: ProjectInput): Project {
   if (input.agencyId) getAgency(input.agencyId);
   db.prepare(
     `UPDATE projects SET agency_id = ?, name = ?, type = ?, kind = ?, store_handle = ?, default_branch = ?,
-       theme_password_secret = ?, workspace_mode = ?, keep_files = ?, brief = ?, updated_at = ? WHERE id = ?`
+       theme_password_secret = ?, workspace_mode = ?, keep_files = ?, share_files = ?, brief = ?, updated_at = ? WHERE id = ?`
   ).run(
     input.agencyId ?? p.agencyId,
     input.name?.trim() || p.name,
@@ -261,6 +264,7 @@ export function updateProject(id: string, input: ProjectInput): Project {
     input.themePasswordSecret?.trim() ?? p.themePasswordSecret,
     input.workspaceMode ?? p.workspaceMode,
     input.keepFiles !== undefined ? serializeKeepFiles(input.keepFiles) : p.keepFiles.join('\n'),
+    input.shareFiles !== undefined ? serializeKeepFiles(input.shareFiles) : p.shareFiles.join('\n'),
     input.brief ?? p.brief,
     new Date().toISOString(),
     id

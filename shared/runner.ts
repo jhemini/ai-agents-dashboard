@@ -128,6 +128,12 @@ export interface AgencyRules {
   concurrency?: number;
   plan_review?: boolean;
   branching?: { base?: string; format?: string };
+  qa?: {
+    /** Queue a QA run automatically when a Dev run finishes with new commits (default true when "qa" is an enabled role). */
+    auto?: boolean;
+    /** Failed QA rounds before it stops sending work back to Dev and flags you (default 2). */
+    max_rounds?: number;
+  };
 }
 
 export interface AgencyRulesState {
@@ -192,6 +198,8 @@ export interface Project {
   workspaceMode: WorkspaceMode;
   /** Main-folder mode: untracked/changed files to leave in place instead of stashing. */
   keepFiles: string[];
+  /** Paths symlinked from repoPath into QA worktrees (node_modules, ignored config) so QA needs no setup. */
+  shareFiles: string[];
   brief: string;
   createdAt: string;
   updatedAt: string;
@@ -218,9 +226,9 @@ export type StatusCategory = 'todo' | 'in_progress' | 'review' | 'done';
 export type BoardColumn = 'todo' | 'running' | 'in_progress' | 'review' | 'done';
 
 /** Why it's in that column, in priority order: live agent run > your override > finished Dev run > ClickUp/Jira status. */
-export type BoardReason = 'agent_running' | 'override' | 'agent_done' | 'source';
+export type BoardReason = 'agent_running' | 'override' | 'agent_done' | 'awaiting_qa' | 'qa_passed' | 'qa_failed' | 'source';
 export type TicketPriority = 'urgent' | 'high' | 'normal' | 'low' | 'none';
-export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief' | 'waiting_on_you' | 'run_failed';
+export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief' | 'waiting_on_you' | 'run_failed' | 'qa_failed';
 
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   no_project: 'Not linked to a project',
@@ -228,6 +236,7 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   thin_brief: 'Brief looks too thin',
   waiting_on_you: 'Agent is waiting for you',
   run_failed: 'Agent run failed or was interrupted',
+  qa_failed: 'QA still failing — needs you',
 };
 
 export interface Ticket {
@@ -264,6 +273,8 @@ export interface Ticket {
   localStatus: StatusCategory | null;
   board: BoardColumn;
   boardReason: BoardReason;
+  /** Failed QA rounds in a row (reset when QA passes). */
+  qaRounds: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -284,10 +295,27 @@ export type RunStatus = 'queued' | 'starting' | 'running' | 'waiting' | 'complet
 
 export const ACTIVE_RUN_STATUSES: RunStatus[] = ['queued', 'starting', 'running', 'waiting'];
 
+export type QaVerdict = 'pass' | 'fail' | 'unclear';
+
+export interface QaIssue {
+  title: string;
+  details: string;
+  file?: string;
+  severity: 'high' | 'medium' | 'low';
+}
+
+export interface QaReport {
+  verdict: QaVerdict;
+  summary: string;
+  issues: QaIssue[];
+}
+
 export interface RunSummary {
   id: string;
   role: string;
   status: RunStatus;
+  /** QA runs only. */
+  verdict: QaVerdict | null;
   updatedAt: string;
 }
 
@@ -312,6 +340,8 @@ export interface Run extends RunSummary {
   pendingRequests: number;
   /** Set for main-folder runs. */
   workspace: MainFolderState | null;
+  qaReport: QaReport | null;
+  headSha: string | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;

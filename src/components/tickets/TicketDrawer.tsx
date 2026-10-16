@@ -25,6 +25,9 @@ import { CATEGORIES, PriorityIcon, SOURCE_LABEL } from './ticketUi';
 const AUTO_HINT: Record<Exclude<Ticket['boardReason'], 'override'>, string> = {
   agent_running: 'agent is working on it',
   agent_done: 'Dev agent finished',
+  awaiting_qa: 'Dev finished, waiting for QA',
+  qa_passed: 'QA passed',
+  qa_failed: 'QA found issues',
   source: 'follows ticket status',
 };
 

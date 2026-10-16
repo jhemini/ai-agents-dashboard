@@ -8,7 +8,7 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { MainFolderState, Run, RunLogPayload } from '../../../shared/runner';
+import type { MainFolderState, QaReport, Run, RunLogPayload } from '../../../shared/runner';
 import { getAgency } from '../agencies';
 import { DATA_DIR, VERSION } from '../config';
 import { db } from '../db';
@@ -17,15 +17,16 @@ import { HttpError } from '../http';
 import { profileEnv } from '../paths';
 import { readProfile } from '../profiles';
 import { getProject } from '../projects';
-import { readRules } from '../rules';
-import { clearLocalStatus, getTicket } from '../tickets/store';
+import { qaSettings, readRules } from '../rules';
+import { bumpQaRounds, clearLocalStatus, getTicket } from '../tickets/store';
 import { tools, toolsReady } from '../tools';
 import { checkTool, type GuardContext } from './guards';
 import { agencyProse, roleDefinition, systemAppend, ticketPrompt } from './prompt';
 import { createRequest, createRun, getRequest, getRun, resolveRequest, updateRun } from './store';
 import { toLogEntries } from './transcript';
 import { prepareMainFolder, restoreMainFolder } from './mainfolder';
-import { gitConfigProblem, prepareWorktree } from './worktree';
+import { devFixMessage, parseQaReport, prepareQaWorkspace, removeQaWorkspace, type QaWorkspace } from './qa';
+import { baseRef, gitConfigProblem, prepareWorktree, tryGit } from './worktree';
 
 /** Push-based async iterable feeding user messages into a streaming-input session. */
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -89,15 +90,18 @@ function busySlots(agencyId: string, role: string): number {
   return n;
 }
 
-/** Main-folder projects have one folder, so only one run (any role) can use it at a time. */
-function mainFolderBusy(projectId: string | null): boolean {
-  if (!projectId) return false;
+/**
+ * Main-folder projects have one folder, so only one editing run (Dev) can use it at a time.
+ * Review roles (QA…) work in their own temporary checkout and never wait for it.
+ */
+function mainFolderBusy(projectId: string | null, role: string): boolean {
+  if (!projectId || !roleDefinition(role).canEdit) return false;
   const mode = db.prepare('SELECT workspace_mode FROM projects WHERE id = ?').get(projectId) as { workspace_mode: string } | undefined;
   if (mode?.workspace_mode !== 'main') return false;
-  const { n } = db
-    .prepare("SELECT COUNT(*) AS n FROM runs WHERE project_id = ? AND status IN ('starting', 'running', 'waiting')")
-    .get(projectId) as { n: number };
-  return n > 0;
+  const active = db
+    .prepare("SELECT role FROM runs WHERE project_id = ? AND status IN ('starting', 'running', 'waiting')")
+    .all(projectId) as { role: string }[];
+  return active.some((r) => roleDefinition(r.role).canEdit);
 }
 
 /** Starts queued runs whose agency/role has a free slot (AGENCY.md `concurrency`, default 1 per role). */
@@ -110,7 +114,7 @@ export function processQueue() {
   }[];
   for (const r of queued) {
     if (active.has(r.id)) continue;
-    if (mainFolderBusy(r.project_id)) continue;
+    if (mainFolderBusy(r.project_id, r.role)) continue;
     if (busySlots(r.agency_id, r.role) < concurrencyFor(r.agency_id)) void launch(r.id);
   }
 }
@@ -177,6 +181,8 @@ async function launch(runId: string) {
   active.set(runId, entry);
   const stderrTail: string[] = [];
   let mainFolder: MainFolderState | null = null;
+  let qaWorkspace: QaWorkspace | null = null;
+  let qaRepo: string | null = null;
 
   try {
     let run = updateRun(runId, { status: 'starting', error: null });
@@ -202,7 +208,28 @@ async function launch(runId: string) {
     let cwd: string;
     let branch = '';
     let baseBranch = project?.defaultBranch ?? '';
-    if (project?.workspaceMode === 'main') {
+    if (project && !def.canEdit) {
+      // Review roles: a temporary checkout of the ticket branch, deleted when the run ends.
+      qaWorkspace = await prepareQaWorkspace({
+        repoPath: project.repoPath,
+        projectId: project.id,
+        ticketKey: ticket.key,
+        runId,
+        baseBranch: project.defaultBranch,
+        branch: latestDevRun(ticket.id)?.branch ?? null,
+        shareFiles: project.shareFiles,
+      });
+      qaRepo = project.repoPath;
+      cwd = qaWorkspace.path;
+      branch = qaWorkspace.branch ?? '';
+      log(runId, {
+        kind: 'info',
+        text: `QA checkout ${cwd} · ${qaWorkspace.branch ?? `${baseBranch} (no ticket branch yet)`} @ ${qaWorkspace.sha.slice(0, 8)}${
+          qaWorkspace.linked.length ? ` · shared from your folder: ${qaWorkspace.linked.join(', ')}` : ''
+        } (removed when the check finishes)`,
+      });
+      run = updateRun(runId, { worktree: cwd, branch: branch || undefined, baseBranch, headSha: qaWorkspace.sha });
+    } else if (project?.workspaceMode === 'main') {
       const prepared = await prepareMainFolder({
         repoPath: project.repoPath,
         runId,
@@ -301,9 +328,14 @@ async function launch(runId: string) {
     // --- Session -----------------------------------------------------------------------
     const message = queuedMessages.get(runId);
     queuedMessages.delete(runId);
+    const qaRules = qaSettings(rulesState.rules);
+    const qaContext =
+      run.role === 'qa'
+        ? { devSummary: latestDevRun(ticket.id)?.summary ?? '', previous: previousQaReport(ticket.id, runId), round: ticket.qaRounds + 1, maxRounds: qaRules.maxRounds }
+        : undefined;
     const prompt = run.sessionId
       ? message ?? 'Continue where you left off.'
-      : [ticketPrompt({ ticket, project, planReview: ticket.planReview }), message ? `\n\n## Note from the developer\n${message}` : ''].join('');
+      : [ticketPrompt({ ticket, project, planReview: ticket.planReview, qa: qaContext }), message ? `\n\n## Note from the developer\n${message}` : ''].join('');
     entry.input.push(prompt);
 
     const q = query({
@@ -324,6 +356,7 @@ async function launch(runId: string) {
             baseBranch,
             worktree: cwd,
             mainFolder: mainFolder ? { keepFiles: mainFolder.keepFiles } : undefined,
+            qa: qaWorkspace ? { branch: qaWorkspace.branch, sha: qaWorkspace.sha, linked: qaWorkspace.linked } : undefined,
           }),
         },
         permissionMode: 'default',
@@ -354,6 +387,10 @@ async function launch(runId: string) {
           apiMs: msg.duration_api_ms,
           ...(msg.subtype === 'success' && !msg.is_error ? { summary: msg.result } : {}),
         });
+        if (run.role === 'qa' && msg.subtype === 'success' && !msg.is_error) {
+          const report = parseQaReport(msg.result);
+          updateRun(runId, { verdict: report?.verdict ?? 'unclear', qaReport: report });
+        }
         // A "success" result can still carry is_error (e.g. an expired login) — treat that as a failure.
         if (msg.subtype !== 'success') finalError = `${msg.subtype}${msg.errors?.length ? `: ${msg.errors.join('; ')}` : ''}`;
         else finalError = msg.is_error ? msg.result || 'Claude Code reported an error' : null;
@@ -388,7 +425,96 @@ async function launch(runId: string) {
     active.delete(runId);
     // Main-folder mode: put your folder back (on shutdown this happens on the next start instead).
     if (mainFolder && !shuttingDown) await restoreFolder(runId).catch((err: Error) => log(runId, { kind: 'error', text: err.message }));
-    if (!shuttingDown) processQueue();
+    // QA checkouts are temporary: delete as soon as the check is over.
+    if (qaWorkspace && qaRepo) {
+      await removeQaWorkspace(qaRepo, qaWorkspace.path)
+        .then(() => log(runId, { kind: 'info', text: 'Removed the QA checkout.' }))
+        .catch((err: Error) => log(runId, { kind: 'error', text: `Couldn't remove the QA checkout: ${err.message}` }));
+    }
+    if (!shuttingDown) {
+      await afterRun(runId).catch((err: Error) => log(runId, { kind: 'error', text: `QA pipeline: ${err.message}` }));
+      processQueue();
+    }
+  }
+}
+
+function latestDevRun(ticketId: string): Run | null {
+  const row = db
+    .prepare("SELECT id FROM runs WHERE ticket_id = ? AND role = 'dev' ORDER BY updated_at DESC LIMIT 1")
+    .get(ticketId) as { id: string } | undefined;
+  return row ? getRun(row.id) : null;
+}
+
+function previousQaReport(ticketId: string, excludeRunId: string): QaReport | null {
+  const row = db
+    .prepare("SELECT id FROM runs WHERE ticket_id = ? AND role = 'qa' AND id != ? AND qa_report IS NOT NULL ORDER BY updated_at DESC LIMIT 1")
+    .get(ticketId, excludeRunId) as { id: string } | undefined;
+  return row ? getRun(row.id).qaReport : null;
+}
+
+/**
+ * The Dev ⇄ QA loop.
+ *  - Dev finished with commits QA hasn't checked yet → queue a QA run (if the agency has auto QA).
+ *  - QA passed → reset the round counter (the ticket shows as Done).
+ *  - QA failed → send the findings back to the Dev session as a queued follow-up, up to max_rounds;
+ *    after that it stops and the ticket is flagged for you.
+ */
+async function afterRun(runId: string) {
+  const run = getRun(runId);
+  if (run.status !== 'completed' || !run.projectId) return;
+  const ticket = getTicket(run.ticketId);
+  const agency = getAgency(run.agencyId);
+  const qa = qaSettings(readRules(agency.profileDir).rules);
+  const project = getProject(run.projectId);
+
+  if (run.role === 'dev') {
+    if (!run.branch || !ticket.active) return;
+    const head = await tryGit(project.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`]);
+    if (!head) return;
+    updateRun(runId, { headSha: head });
+    if (!qa.auto) return;
+    const ahead = await tryGit(project.repoPath, ['rev-list', '--count', `${await baseRef(project.repoPath, project.defaultBranch)}..${head}`]);
+    if (!ahead || Number(ahead) === 0) return; // nothing committed for QA to check
+    const lastChecked = db
+      .prepare("SELECT head_sha FROM runs WHERE ticket_id = ? AND role = 'qa' AND status = 'completed' ORDER BY updated_at DESC LIMIT 1")
+      .get(ticket.id) as { head_sha: string | null } | undefined;
+    if (lastChecked?.head_sha === head) return; // QA already checked exactly this commit
+    try {
+      const qaRun = startRun(ticket.id, { role: 'qa' });
+      log(runId, { kind: 'info', text: `Queued QA to double-check ${run.branch} @ ${head.slice(0, 8)}.` });
+      log(qaRun.id, { kind: 'info', text: `Started automatically after the Dev run finished ${run.branch}.` });
+    } catch (err) {
+      log(runId, { kind: 'info', text: `QA not queued: ${(err as Error).message}` });
+    }
+    return;
+  }
+
+  if (run.role === 'qa') {
+    const report = run.qaReport;
+    if (!report) {
+      log(runId, { kind: 'error', text: "QA didn't end with a qa-report verdict. Read its summary and decide, or resume it and ask for the verdict." });
+      return;
+    }
+    if (report.verdict === 'pass') {
+      bumpQaRounds(ticket.id, true);
+      log(runId, { kind: 'info', text: `QA passed${report.issues.length ? ` with ${report.issues.length} minor note(s)` : ''}. Ticket marked Done on the dashboard.` });
+      return;
+    }
+    const rounds = bumpQaRounds(ticket.id, false);
+    if (rounds >= qa.maxRounds) {
+      log(runId, { kind: 'error', text: `QA failed ${rounds} round(s) in a row — not sending it back to Dev again. Over to you.` });
+      return;
+    }
+    const message = devFixMessage(report, rounds, qa.maxRounds, run.branch);
+    const dev = latestDevRun(ticket.id);
+    if (dev && !active.has(dev.id) && dev.status !== 'queued') {
+      sendMessage(dev.id, message);
+      log(runId, { kind: 'info', text: `QA failed (${report.issues.length} issue(s)). Sent the findings back to the Dev queue (round ${rounds} of ${qa.maxRounds}).` });
+    } else {
+      const devRun = startRun(ticket.id, { role: 'dev', message });
+      log(runId, { kind: 'info', text: `QA failed (${report.issues.length} issue(s)). Queued a Dev run with the findings (round ${rounds} of ${qa.maxRounds}).` });
+      log(devRun.id, { kind: 'info', text: 'Started automatically with QA findings.' });
+    }
   }
 }
 

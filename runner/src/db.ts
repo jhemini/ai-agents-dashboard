@@ -177,6 +177,17 @@ const MIGRATIONS: string[] = [
   -- Main-folder mode: what was stashed and which branch to return to (JSON MainFolderState).
   ALTER TABLE runs ADD COLUMN workspace TEXT;
   `,
+  `
+  -- QA pipeline.
+  ALTER TABLE runs ADD COLUMN verdict TEXT;          -- QA runs: pass | fail | unclear
+  ALTER TABLE runs ADD COLUMN qa_report TEXT;        -- QA runs: JSON QaReport
+  ALTER TABLE runs ADD COLUMN head_sha TEXT;         -- commit the run finished on (dev) / checked (qa)
+  ALTER TABLE tickets ADD COLUMN qa_rounds INTEGER NOT NULL DEFAULT 0;  -- failed QA rounds in a row
+  -- Paths symlinked from your main folder into QA worktrees so nothing is installed per ticket.
+  ALTER TABLE projects ADD COLUMN share_files TEXT NOT NULL DEFAULT 'node_modules
+config.yml
+.env';
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

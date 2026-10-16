@@ -4,7 +4,7 @@ import { db } from '../db';
 import { emit } from '../events';
 import { HttpError } from '../http';
 import { listProjects } from '../projects';
-import { readRules } from '../rules';
+import { qaSettings, readRules } from '../rules';
 import { latestRunsByTicket } from '../runs/store';
 import { extractFigmaLinks, type NormalizedTicket } from './normalize';
 
@@ -35,6 +35,7 @@ interface TicketRow {
   brief: string;
   plan_review: number;
   local_status: StatusCategory | null;
+  qa_rounds: number;
   created_at: string;
   updated_at: string;
   project_type: string | null;
@@ -44,6 +45,7 @@ type LatestRuns = ReturnType<typeof latestRunsByTicket>;
 
 function attention(r: TicketRow, figma: string[], run: ReturnType<LatestRuns['get']>): AttentionReason[] {
   const reasons: AttentionReason[] = [];
+  if (run && run.role === 'qa' && run.status === 'completed' && run.verdict !== 'pass') reasons.push('qa_failed');
   if (run && (run.status === 'waiting' || run.pending > 0)) reasons.push('waiting_on_you');
   if (run && (run.status === 'failed' || run.status === 'interrupted')) reasons.push('run_failed');
   if (!r.project_id) reasons.push('no_project');
@@ -58,15 +60,28 @@ const ACTIVE_RUN = new Set(['queued', 'starting', 'running', 'waiting']);
 export function boardPlacement(
   sourceCategory: StatusCategory,
   localStatus: StatusCategory | null,
-  run: { role: string; status: string } | undefined
+  run: { role: string; status: string; verdict?: string | null } | undefined,
+  autoQa = false
 ): { board: BoardColumn; boardReason: BoardReason } {
   if (run && ACTIVE_RUN.has(run.status)) return { board: 'running', boardReason: 'agent_running' };
   if (localStatus) return { board: localStatus, boardReason: 'override' };
-  if (run && run.status === 'completed' && run.role === 'dev') return { board: 'done', boardReason: 'agent_done' };
+  if (run && run.status === 'completed') {
+    if (run.role === 'qa') {
+      return run.verdict === 'pass' ? { board: 'done', boardReason: 'qa_passed' } : { board: 'review', boardReason: 'qa_failed' };
+    }
+    if (run.role === 'dev') return autoQa ? { board: 'review', boardReason: 'awaiting_qa' } : { board: 'done', boardReason: 'agent_done' };
+  }
   return { board: sourceCategory, boardReason: 'source' };
 }
 
-function toTicket(r: TicketRow, runs: LatestRuns): Ticket {
+type AgencyQa = Map<string, boolean>;
+
+function autoQaFor(agencyId: string, cache: AgencyQa): boolean {
+  if (!cache.has(agencyId)) cache.set(agencyId, qaSettings(readRules(getAgency(agencyId).profileDir).rules).auto);
+  return cache.get(agencyId)!;
+}
+
+function toTicket(r: TicketRow, runs: LatestRuns, qaCache: AgencyQa = new Map()): Ticket {
   const figmaLinks = JSON.parse(r.figma_links) as string[];
   const run = runs.get(r.id);
   return {
@@ -96,9 +111,10 @@ function toTicket(r: TicketRow, runs: LatestRuns): Ticket {
     brief: r.brief,
     planReview: Boolean(r.plan_review),
     attention: r.active ? attention(r, figmaLinks, run) : [],
-    run: run ? { id: run.id, role: run.role, status: run.status, updatedAt: run.updated_at } : null,
+    run: run ? { id: run.id, role: run.role, status: run.status, verdict: run.verdict, updatedAt: run.updated_at } : null,
     localStatus: r.local_status,
-    ...boardPlacement(r.status_category, r.local_status, run),
+    ...boardPlacement(r.status_category, r.local_status, run, autoQaFor(r.agency_id, qaCache)),
+    qaRounds: r.qa_rounds,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -116,7 +132,8 @@ export function listTickets({ agencyId, includeInactive = false }: { agencyId?: 
   if (!includeInactive) where.push('t.active = 1');
   const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(t.source_updated_at, t.updated_at) DESC`;
   const runs = latestRunsByTicket();
-  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map((r) => toTicket(r, runs));
+  const qaCache: AgencyQa = new Map();
+  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map((r) => toTicket(r, runs, qaCache));
 }
 
 export function getTicket(id: string): Ticket {
@@ -326,4 +343,10 @@ export function deleteTicket(id: string) {
 /** A new agent run supersedes your manual placement: the board goes back to following the agent. */
 export function clearLocalStatus(id: string) {
   db.prepare('UPDATE tickets SET local_status = NULL WHERE id = ? AND local_status IS NOT NULL').run(id);
+}
+
+/** Failed QA rounds in a row: +1 on a failed QA, back to 0 when QA passes. Returns the new count. */
+export function bumpQaRounds(id: string, passed: boolean): number {
+  db.prepare(passed ? 'UPDATE tickets SET qa_rounds = 0 WHERE id = ?' : 'UPDATE tickets SET qa_rounds = qa_rounds + 1 WHERE id = ?').run(id);
+  return (db.prepare('SELECT qa_rounds FROM tickets WHERE id = ?').get(id) as { qa_rounds: number }).qa_rounds;
 }

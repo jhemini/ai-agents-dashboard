@@ -133,3 +133,19 @@ test('dashboard status override is stored locally, survives syncs, and can be cl
   store.clearLocalStatus('clickup:2');
   assert.equal(store.getTicket('clickup:2').localStatus, null, 'a new run clears it');
 });
+
+test('board placement with QA: dev done awaits QA, QA pass is done, QA fail goes to review', () => {
+  const { boardPlacement } = store;
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'dev', status: 'completed' }, true), { board: 'review', boardReason: 'awaiting_qa' });
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'qa', status: 'completed', verdict: 'pass' }, true), { board: 'done', boardReason: 'qa_passed' });
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'qa', status: 'completed', verdict: 'fail' }, true), { board: 'review', boardReason: 'qa_failed' });
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'qa', status: 'completed', verdict: 'unclear' }, true), { board: 'review', boardReason: 'qa_failed' });
+  assert.deepEqual(boardPlacement('in_progress', 'todo', { role: 'qa', status: 'completed', verdict: 'pass' }, true), { board: 'todo', boardReason: 'override' });
+});
+
+test('QA round counter: +1 per failure, reset on pass', () => {
+  assert.equal(store.bumpQaRounds('clickup:1', false), 1);
+  assert.equal(store.bumpQaRounds('clickup:1', false), 2);
+  assert.equal(store.getTicket('clickup:1').qaRounds, 2);
+  assert.equal(store.bumpQaRounds('clickup:1', true), 0);
+});

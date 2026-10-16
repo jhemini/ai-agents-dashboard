@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { MainFolderState, Run, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
+import type { MainFolderState, QaReport, QaVerdict, Run, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
 import { db } from '../db';
 import { emit } from '../events';
 import { HttpError } from '../http';
@@ -23,6 +23,9 @@ interface RunRow {
   output_tokens: number;
   api_ms: number;
   workspace: string | null;
+  verdict: QaVerdict | null;
+  qa_report: string | null;
+  head_sha: string | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -75,6 +78,9 @@ function toRun(r: RunRow): Run {
     ...segmentTotals(r.id),
     pendingRequests: n,
     workspace: r.workspace ? (JSON.parse(r.workspace) as MainFolderState) : null,
+    verdict: r.verdict,
+    qaReport: r.qa_report ? (JSON.parse(r.qa_report) as QaReport) : null,
+    headSha: r.head_sha,
     createdAt: r.created_at,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -132,6 +138,9 @@ type RunPatch = Partial<{
   outputTokens: number;
   apiMs: number;
   workspace: MainFolderState | null;
+  verdict: QaVerdict | null;
+  qaReport: QaReport | null;
+  headSha: string | null;
 }>;
 
 const COLUMNS: Record<keyof RunPatch, string> = {
@@ -148,6 +157,9 @@ const COLUMNS: Record<keyof RunPatch, string> = {
   outputTokens: 'output_tokens',
   apiMs: 'api_ms',
   workspace: 'workspace',
+  verdict: 'verdict',
+  qaReport: 'qa_report',
+  headSha: 'head_sha',
 };
 
 const ACTIVE = new Set<RunStatus>(['queued', 'starting', 'running', 'waiting']);
@@ -158,7 +170,9 @@ export function updateRun(id: string, patch: RunPatch): Run {
   const now = new Date().toISOString();
   const entries = Object.entries(patch).filter(([, v]) => v !== undefined) as [keyof RunPatch, unknown][];
   const sets = entries.map(([k]) => `${COLUMNS[k]} = ?`);
-  const values = entries.map(([k, v]) => (k === 'workspace' && v !== null ? JSON.stringify(v) : (v as string | number | null)));
+  const values = entries.map(([k, v]) =>
+    (k === 'workspace' || k === 'qaReport') && v !== null ? JSON.stringify(v) : (v as string | number | null)
+  );
 
   if (patch.status && patch.status !== before.status) {
     if (!before.startedAt && patch.status === 'starting') {
@@ -258,14 +272,17 @@ export function expireStaleRuns() {
 }
 
 /** Ticket-level view used by the ticket list: latest run per ticket. */
-export function latestRunsByTicket(): Map<string, { id: string; role: string; status: RunStatus; updated_at: string; pending: number }> {
+export function latestRunsByTicket(): Map<
+  string,
+  { id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number }
+> {
   const rows = db
     .prepare(
-      `SELECT r.ticket_id, r.id, r.role, r.status, r.updated_at,
+      `SELECT r.ticket_id, r.id, r.role, r.status, r.verdict, r.updated_at,
          (SELECT COUNT(*) FROM run_requests q WHERE q.run_id = r.id AND q.status = 'pending') AS pending
        FROM runs r
-       WHERE r.created_at = (SELECT MAX(created_at) FROM runs r2 WHERE r2.ticket_id = r.ticket_id)`
+       WHERE r.id = (SELECT r2.id FROM runs r2 WHERE r2.ticket_id = r.ticket_id ORDER BY r2.updated_at DESC, r2.created_at DESC LIMIT 1)`
     )
-    .all() as { ticket_id: string; id: string; role: string; status: RunStatus; updated_at: string; pending: number }[];
+    .all() as { ticket_id: string; id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number }[];
   return new Map(rows.map((r) => [r.ticket_id, r]));
 }

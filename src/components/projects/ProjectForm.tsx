@@ -21,6 +21,7 @@ export interface ProjectDraft {
   themePasswordSecret: string;
   workspaceMode: WorkspaceMode;
   keepFiles: string;
+  shareFiles: string;
   brief: string;
 }
 
@@ -35,6 +36,7 @@ export const emptyDraft = (agencyId = ''): ProjectDraft => ({
   themePasswordSecret: '',
   workspaceMode: 'worktree',
   keepFiles: '',
+  shareFiles: 'node_modules\nconfig.yml\n.env',
   brief: '',
 });
 
@@ -176,6 +178,12 @@ export function ProjectForm({
           <Textarea value={draft.keepFiles} onChange={(e) => set('keepFiles', e.target.value)} rows={2} placeholder="agent-instructions.md" className="font-mono text-xs" />
         </Field>
       )}
+      <Field
+        label="Shared into QA checkouts"
+        hint="QA checks each ticket in a temporary checkout that's deleted afterwards. These paths are symlinked from this repo so QA can build and test without installing anything."
+      >
+        <Textarea value={draft.shareFiles} onChange={(e) => set('shareFiles', e.target.value)} rows={2} className="font-mono text-xs" />
+      </Field>
       <Field label="Brief" hint="Context every agent gets for this project: stack quirks, client preferences, links.">
         <Textarea value={draft.brief} onChange={(e) => set('brief', e.target.value)} rows={4} />
       </Field>

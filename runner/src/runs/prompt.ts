@@ -1,4 +1,4 @@
-import type { Agency, Project, Ticket } from '../../../shared/runner';
+import type { Agency, Project, QaReport, Ticket } from '../../../shared/runner';
 
 export interface RoleDefinition {
   label: string;
@@ -28,14 +28,24 @@ Finish with a summary: what changed (files), how to test it in the theme preview
   qa: {
     label: 'QA',
     canEdit: false,
-    instructions: `You are the agency's QA lead reviewing a ticket's implementation. You review — you do not change code.
+    instructions: `You are the agency's QA lead double-checking a ticket the Dev agent has finished. You review and test — you never change source files or commit.
 
 How to work:
-1. Read the ticket (and its comments via the ticket tool if available) and any Figma frames linked.
-2. Review the changes on this branch against the base branch (git diff / git log) for correctness, edge cases, mobile behaviour, accessibility and adherence to the project's conventions (CLAUDE.md, .claude/docs catalogs).
-3. Where Figma is available, compare the implementation against the desktop and mobile frames: layout, spacing, typography, colours, states (hover, focus, active), carousels/animations and form behaviour.
+1. Read the ticket (and its comments via the ticket tool if available), the Dev agent's summary, and every Figma frame linked (use the Figma tools to inspect desktop and mobile frames).
+2. Review what the branch changed against the base branch (git log / git diff <base>...HEAD) for correctness, edge cases, mobile behaviour, accessibility and the project's conventions (CLAUDE.md, .claude/docs catalogs, .claude/rules).
+3. Compare the implementation with Figma: layout, spacing, typography, colours, states (hover, focus, active), carousels/animations and form behaviour. Check every requirement in the ticket was met.
+4. node_modules and config are shared into this checkout, so you can run the project's build, lint or tests without installing anything. Build output is fine; never edit source files.
+5. If something can't be verified (e.g. it needs the live store), say so in the report instead of guessing.
 
-Finish with a QA report: PASS or FAIL, then a checklist of findings with file:line references and exact steps to reproduce each issue.`,
+Finish with a short human summary, then the machine-readable verdict as the LAST thing in your reply, exactly in this format:
+
+\`\`\`qa-report
+{"verdict": "pass", "summary": "one or two sentences", "issues": []}
+\`\`\`
+
+Use "verdict": "fail" when anything must be fixed, with one entry per issue:
+{"title": "short name", "details": "steps to reproduce, expected vs actual, Figma reference", "file": "path:line", "severity": "high" | "medium" | "low"}
+Only pass when nothing needs fixing; nitpicks may be listed as "low" on a pass.`,
   },
   coo: {
     label: 'COO',
@@ -70,9 +80,14 @@ export function systemAppend(opts: {
   baseBranch: string;
   worktree: string;
   mainFolder?: { keepFiles: string[] };
+  qa?: { branch: string | null; sha: string; linked: string[] };
 }) {
   const def = roleDefinition(opts.role);
-  const where = opts.mainFolder
+  const where = opts.qa
+    ? `You're in a read-only QA checkout at ${opts.worktree}: ${opts.qa.branch ? `branch ${opts.qa.branch}` : 'the base branch (no ticket branch exists yet)'} at commit ${opts.qa.sha.slice(0, 10)}, based on ${opts.baseBranch}.${
+        opts.qa.linked.length ? ` Shared from the main folder: ${opts.qa.linked.join(', ')}.` : ''
+      } Don't modify tracked files, switch branches or touch git stashes.`
+    : opts.mainFolder
     ? `Work only inside ${opts.worktree}, the developer's own repo folder, on branch ${opts.branch} (based on ${opts.baseBranch}). Their unrelated uncommitted work has been stashed by the dashboard and will be restored after you finish — don't touch git stashes. ${
         opts.mainFolder.keepFiles.length ? `These files are the developer's and may be present but must never be committed: ${opts.mainFolder.keepFiles.join(', ')}. ` : ''
       }Stage only the files you changed for this ticket (git add <paths>; never git add . / -A or commit -a).`
@@ -87,7 +102,13 @@ export function systemAppend(opts: {
     .join('\n\n');
 }
 
-export function ticketPrompt(opts: { ticket: Ticket; project: Project | null; planReview: boolean }) {
+export function ticketPrompt(opts: {
+  ticket: Ticket;
+  project: Project | null;
+  planReview: boolean;
+  /** QA runs: what Dev said it did, and the previous QA round's findings to re-verify. */
+  qa?: { devSummary: string; previous: QaReport | null; round: number; maxRounds: number };
+}) {
   const { ticket, project } = opts;
   const lines = [
     `Ticket ${ticket.key}: ${ticket.title}`,
@@ -102,7 +123,14 @@ export function ticketPrompt(opts: { ticket: Ticket; project: Project | null; pl
   if (ticket.figmaLinks.length) lines.push('', '## Figma', ...ticket.figmaLinks.map((l) => `- ${l}`));
   if (ticket.brief) lines.push('', '## Extra brief from the developer', ticket.brief);
   if (project?.brief) lines.push('', '## Project notes', project.brief);
-  if (opts.planReview) {
+  if (opts.qa) {
+    lines.push('', `## QA round ${opts.qa.round} of ${opts.qa.maxRounds}`);
+    lines.push('', "### Dev agent's summary", opts.qa.devSummary || '(no summary)');
+    if (opts.qa.previous?.issues.length) {
+      lines.push('', '### Issues the previous QA round found — verify each is fixed', ...opts.qa.previous.issues.map((i, n) => `${n + 1}. [${i.severity}] ${i.title}${i.file ? ` (${i.file})` : ''}`));
+    }
+  }
+  if (opts.planReview && !opts.qa) {
     lines.push('', 'Plan approval required: write your plan, then ask with AskUserQuestion whether to proceed before changing any files.');
   }
   return lines.filter((l, i, all) => l !== '' || all[i - 1] !== '').join('\n');

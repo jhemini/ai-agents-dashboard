@@ -181,6 +181,51 @@ export function RunDetail({ id }: { id: string }) {
         </div>
 
         <div className="space-y-4">
+          {run.role === 'qa' && run.verdict && (
+            <Card
+              title={
+                <span className="flex items-center gap-2">
+                  QA verdict
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase ${
+                      run.verdict === 'pass' ? 'bg-green-100 text-green-700' : run.verdict === 'fail' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {run.verdict}
+                  </span>
+                </span>
+              }
+              className={run.verdict === 'fail' ? 'border-red-200' : undefined}
+            >
+              {run.qaReport ? (
+                <div className="space-y-3">
+                  {run.qaReport.summary && <p className="text-sm text-slate-700">{run.qaReport.summary}</p>}
+                  {run.qaReport.issues.length > 0 && (
+                    <ol className="space-y-2">
+                      {run.qaReport.issues.map((issue, i) => (
+                        <li key={i} className="text-xs">
+                          <p className="font-medium text-slate-900">
+                            <span
+                              className={`mr-1.5 px-1.5 py-0.5 rounded text-[10px] uppercase ${
+                                issue.severity === 'high' ? 'bg-red-100 text-red-700' : issue.severity === 'medium' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {issue.severity}
+                            </span>
+                            {issue.title}
+                          </p>
+                          {issue.file && <p className="font-mono text-slate-500 mt-0.5">{issue.file}</p>}
+                          {issue.details && <p className="text-slate-600 mt-0.5 whitespace-pre-wrap">{issue.details}</p>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">QA didn&apos;t end with a structured verdict. Read its summary, or send a follow-up asking for the qa-report.</p>
+              )}
+            </Card>
+          )}
           {run.summary && (
             <Card title="Agent summary">
               <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">{run.summary}</p>

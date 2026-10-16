@@ -44,6 +44,13 @@ export function TicketCard({
         <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600" title="Status in ClickUp/Jira">{ticket.status}</span>
         {ticket.boardReason === 'override' && <span className="text-slate-400" title="You moved this on the dashboard">moved by you</span>}
         {ticket.boardReason === 'agent_done' && <span className="text-green-700" title="The Dev agent finished this locally">done locally</span>}
+        {ticket.boardReason === 'awaiting_qa' && <span className="text-blue-700" title="Dev finished; QA will double-check it">awaiting QA</span>}
+        {ticket.boardReason === 'qa_passed' && <span className="text-green-700" title="QA double-checked the Dev work">QA passed</span>}
+        {ticket.boardReason === 'qa_failed' && (
+          <span className="text-red-600" title="QA found issues">
+            QA failed{ticket.qaRounds ? ` ×${ticket.qaRounds}` : ''}
+          </span>
+        )}
         {project && (
           <span className="flex items-center gap-1 truncate max-w-[10rem]">
             <FolderGit2 className="w-3 h-3 shrink-0" /> {project.name}

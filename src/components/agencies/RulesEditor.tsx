@@ -36,6 +36,12 @@ function RulesSummary({ rules }: { rules: NonNullable<AgencyRulesState['rules']>
       <dd className="text-slate-900">{rules.concurrency ?? 1} ticket per role</dd>
       <dt className="text-slate-500">Plan review</dt>
       <dd className="text-slate-900">{rules.plan_review ? 'Dev waits for your approval' : 'Dev plans and proceeds'}</dd>
+      <dt className="text-slate-500">QA</dt>
+      <dd className="text-slate-900">
+        {rules.qa?.auto === false || (rules.roles && !rules.roles.includes('qa'))
+          ? 'manual only'
+          : `auto after Dev · up to ${rules.qa?.max_rounds ?? 2} rounds back to Dev`}
+      </dd>
       <dt className="text-slate-500">Branches</dt>
       <dd className="font-mono text-xs text-slate-900">
         {rules.branching?.format ?? '{type}/{id}-{slug}'} from {rules.branching?.base ?? 'main'}

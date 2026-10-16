@@ -70,7 +70,19 @@ function RunTile({ run, agency, compact }: { run: RunWithTicket; agency?: Agency
         <span className="font-mono ml-auto shrink-0">{run.ticket.key}</span>
       </div>
       <p className="text-sm font-medium text-slate-900 leading-snug line-clamp-2">{run.ticket.title}</p>
-      <RunStatusBadge status={run.status} role={run.role} />
+      <div className="flex items-center gap-1.5">
+        <RunStatusBadge status={run.status} role={run.role} />
+        {run.verdict && (
+          <span
+            className={cn(
+              'px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase',
+              run.verdict === 'pass' ? 'bg-green-100 text-green-700' : run.verdict === 'fail' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
+            )}
+          >
+            QA {run.verdict}
+          </span>
+        )}
+      </div>
       {!compact && run.branch && (
         <p className="flex items-center gap-1 text-[11px] font-mono text-slate-500 truncate">
           <GitBranch className="w-3 h-3 shrink-0" /> {run.branch}

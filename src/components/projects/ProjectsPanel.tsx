@@ -121,6 +121,7 @@ export function ProjectsPanel() {
                           themePasswordSecret: p.themePasswordSecret,
                           workspaceMode: p.workspaceMode,
                           keepFiles: p.keepFiles.join('\n'),
+                          shareFiles: p.shareFiles.join('\n'),
                           brief: p.brief,
                         })
                       }

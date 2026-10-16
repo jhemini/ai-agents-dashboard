@@ -8,6 +8,8 @@ import { router } from './routes';
 import { SYNC_INTERVAL, syncAll } from './tickets/sync';
 import { abortAll, processQueue, restorePendingFolders } from './runs/manager';
 import { expireStaleRuns } from './runs/store';
+import { cleanupStaleQaWorkspaces } from './runs/qa';
+import { listProjects } from './projects';
 import { detectTools } from './tools';
 
 const MCP_CHECK_INTERVAL = 30 * 60_000;
@@ -35,6 +37,7 @@ async function main() {
   expireStaleRuns();
   const detecting = detectTools();
   await restorePendingFolders();
+  await cleanupStaleQaWorkspaces(listProjects()).catch(() => 0);
 
   server.listen(PORT, HOST, async () => {
     const found = await detecting;
