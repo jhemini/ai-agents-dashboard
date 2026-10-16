@@ -83,3 +83,18 @@ test('edits: inside worktree allowed, outside needs approval, review roles denie
   assert.equal(checkTool('Edit', { file_path: '/wt/proj/DEV-1/a' }, { ...ctx, canEdit: false }).decision, 'deny');
   assert.equal(checkTool('Read', { file_path: '/anything' }, ctx).decision, 'allow');
 });
+
+test('main folder: no blanket staging; stashes are off-limits everywhere', () => {
+  const main = { ...ctx, worktree: '/Users/jhem/bedfordlane/canada-goose', mainFolder: true };
+  assert.equal(verdict('git add .', main), 'deny');
+  assert.equal(verdict('git add -A', main), 'deny');
+  assert.equal(verdict('git add --all', main), 'deny');
+  assert.equal(verdict('git add src/components/header.liquid src/css/header.css', main), 'allow');
+  assert.equal(verdict('git commit -am "x"', main), 'deny');
+  assert.equal(verdict('git commit -m "PJ-1: x"', main), 'allow');
+  assert.equal(verdict('git add .'), 'allow', 'fine inside a dedicated worktree');
+  assert.equal(verdict('git stash pop'), 'deny');
+  assert.equal(verdict('git stash'), 'deny');
+  assert.equal(verdict('git stash drop stash@{0}', main), 'deny');
+  assert.equal(verdict('git stash list'), 'allow');
+});

@@ -119,6 +119,8 @@ export function ProjectsPanel() {
                           storeHandle: p.storeHandle,
                           defaultBranch: p.defaultBranch,
                           themePasswordSecret: p.themePasswordSecret,
+                          workspaceMode: p.workspaceMode,
+                          keepFiles: p.keepFiles.join('\n'),
                           brief: p.brief,
                         })
                       }
@@ -131,6 +133,7 @@ export function ProjectsPanel() {
                         </p>
                         <p className="text-xs text-slate-400 font-mono truncate">{home(p.repoPath)}</p>
                       </div>
+                      {p.workspaceMode === 'main' && <Badge variant="info">main folder</Badge>}
                       <DetectionBadges d={p.detection} type={p.type} />
                       <span className="flex items-center gap-1 text-xs text-slate-500 w-36 shrink-0 truncate">
                         <GitBranch className="w-3.5 h-3.5 shrink-0" /> {p.detection.currentBranch ?? p.defaultBranch}

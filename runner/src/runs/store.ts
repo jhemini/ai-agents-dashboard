@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Run, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
+import type { MainFolderState, Run, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
 import { db } from '../db';
 import { emit } from '../events';
 import { HttpError } from '../http';
@@ -22,6 +22,7 @@ interface RunRow {
   input_tokens: number;
   output_tokens: number;
   api_ms: number;
+  workspace: string | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -73,6 +74,7 @@ function toRun(r: RunRow): Run {
     apiMs: r.api_ms,
     ...segmentTotals(r.id),
     pendingRequests: n,
+    workspace: r.workspace ? (JSON.parse(r.workspace) as MainFolderState) : null,
     createdAt: r.created_at,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -129,6 +131,7 @@ type RunPatch = Partial<{
   inputTokens: number;
   outputTokens: number;
   apiMs: number;
+  workspace: MainFolderState | null;
 }>;
 
 const COLUMNS: Record<keyof RunPatch, string> = {
@@ -144,6 +147,7 @@ const COLUMNS: Record<keyof RunPatch, string> = {
   inputTokens: 'input_tokens',
   outputTokens: 'output_tokens',
   apiMs: 'api_ms',
+  workspace: 'workspace',
 };
 
 const ACTIVE = new Set<RunStatus>(['queued', 'starting', 'running', 'waiting']);
@@ -154,7 +158,7 @@ export function updateRun(id: string, patch: RunPatch): Run {
   const now = new Date().toISOString();
   const entries = Object.entries(patch).filter(([, v]) => v !== undefined) as [keyof RunPatch, unknown][];
   const sets = entries.map(([k]) => `${COLUMNS[k]} = ?`);
-  const values = entries.map(([, v]) => v as string | number | null);
+  const values = entries.map(([k, v]) => (k === 'workspace' && v !== null ? JSON.stringify(v) : (v as string | number | null)));
 
   if (patch.status && patch.status !== before.status) {
     if (!before.startedAt && patch.status === 'starting') {

@@ -6,7 +6,7 @@ import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
 import { router } from './routes';
 import { SYNC_INTERVAL, syncAll } from './tickets/sync';
-import { abortAll, processQueue } from './runs/manager';
+import { abortAll, processQueue, restorePendingFolders } from './runs/manager';
 import { expireStaleRuns } from './runs/store';
 import { detectTools } from './tools';
 
@@ -28,19 +28,32 @@ async function checkAllMcp() {
 
 const server = createServer((req, res) => void router.handle(req, res));
 
-server.listen(PORT, HOST, async () => {
-  const found = await detectTools();
-  console.log(`[runner] v${VERSION} listening on http://${HOST}:${PORT} (data: ${DATA_DIR})`);
-  console.log(`[runner] tools: ${found.map((t) => `${t.name}${t.found ? '' : ' (missing)'}`).join(', ')}`);
-  emit('runner.started', { version: VERSION });
+// Clean up after the previous runner *before* accepting requests, so a run started in the first seconds
+// can't be mistaken for one the restart interrupted.
+async function main() {
   seedAgencies();
   expireStaleRuns();
-  processQueue();
+  const detecting = detectTools();
+  await restorePendingFolders();
+
+  server.listen(PORT, HOST, async () => {
+    const found = await detecting;
+    console.log(`[runner] v${VERSION} listening on http://${HOST}:${PORT} (data: ${DATA_DIR})`);
+    console.log(`[runner] tools: ${found.map((t) => `${t.name}${t.found ? '' : ' (missing)'}`).join(', ')}`);
+    emit('runner.started', { version: VERSION });
+    processQueue();
+    startBackgroundJobs();
+  });
+}
+
+function startBackgroundJobs() {
   void checkAllMcp();
   setInterval(() => void checkAllMcp(), MCP_CHECK_INTERVAL).unref();
   setTimeout(() => void syncAll(), 3_000);
   setInterval(() => void syncAll(), SYNC_INTERVAL).unref();
-});
+}
+
+void main();
 
 server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') {

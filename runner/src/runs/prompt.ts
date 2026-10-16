@@ -62,12 +62,25 @@ export function agencyProse(raw: string): string {
   return raw.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
 }
 
-export function systemAppend(opts: { role: string; agency: Agency; agencyRules: string; branch: string; baseBranch: string; worktree: string }) {
+export function systemAppend(opts: {
+  role: string;
+  agency: Agency;
+  agencyRules: string;
+  branch: string;
+  baseBranch: string;
+  worktree: string;
+  mainFolder?: { keepFiles: string[] };
+}) {
   const def = roleDefinition(opts.role);
+  const where = opts.mainFolder
+    ? `Work only inside ${opts.worktree}, the developer's own repo folder, on branch ${opts.branch} (based on ${opts.baseBranch}). Their unrelated uncommitted work has been stashed by the dashboard and will be restored after you finish — don't touch git stashes. ${
+        opts.mainFolder.keepFiles.length ? `These files are the developer's and may be present but must never be committed: ${opts.mainFolder.keepFiles.join(', ')}. ` : ''
+      }Stage only the files you changed for this ticket (git add <paths>; never git add . / -A or commit -a).`
+    : `Work only inside ${opts.worktree} (branch ${opts.branch}, based on ${opts.baseBranch}).`;
   return [
     `# Agent Dashboard run — ${def.label} for ${opts.agency.name}`,
     def.instructions,
-    `## Guardrails\n${NO_REMOTE}\nWork only inside ${opts.worktree} (branch ${opts.branch}, based on ${opts.baseBranch}).`,
+    `## Guardrails\n${NO_REMOTE}\n${where}`,
     opts.agencyRules ? `## ${opts.agency.name} rules (AGENCY.md)\n${opts.agencyRules}` : '',
   ]
     .filter(Boolean)

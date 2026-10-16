@@ -130,8 +130,8 @@ export function RunDetail({ id }: { id: string }) {
               </span>
             )}
             {run.worktree && (
-              <button className="flex items-center gap-1 hover:text-slate-700" onClick={() => navigator.clipboard?.writeText(run.worktree!)} title="Copy worktree path">
-                <Copy className="w-3.5 h-3.5" /> worktree
+              <button className="flex items-center gap-1 hover:text-slate-700" onClick={() => navigator.clipboard?.writeText(run.worktree!)} title="Copy folder path">
+                <Copy className="w-3.5 h-3.5" /> {run.workspace ? 'main folder' : 'worktree'}
               </button>
             )}
             <span>working {formatDuration(run.workingMs)}</span>
@@ -184,6 +184,38 @@ export function RunDetail({ id }: { id: string }) {
           {run.summary && (
             <Card title="Agent summary">
               <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">{run.summary}</p>
+            </Card>
+          )}
+          {run.workspace && (
+            <Card title="Your main folder" className={run.workspace.restoreError ? 'border-red-300' : undefined}>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
+                <dt className="text-slate-500">Folder</dt>
+                <dd className="font-mono text-slate-800 break-all">{run.workspace.repoPath.replace(/^\/Users\/[^/]+/, '~')}</dd>
+                <dt className="text-slate-500">You were on</dt>
+                <dd className="font-mono text-slate-800">{run.workspace.originalRef}</dd>
+                <dt className="text-slate-500">Your changes</dt>
+                <dd className="text-slate-800">{run.workspace.userStash ? 'stashed during the run (never committed)' : 'none to stash'}</dd>
+                {run.workspace.keepFiles.length > 0 && (
+                  <>
+                    <dt className="text-slate-500">Left in place</dt>
+                    <dd className="font-mono text-slate-800">{run.workspace.keepFiles.join(', ')}</dd>
+                  </>
+                )}
+                <dt className="text-slate-500">Status</dt>
+                <dd className={run.workspace.restored ? 'text-green-700' : live ? 'text-blue-700' : 'text-amber-700'}>
+                  {run.workspace.restored
+                    ? `restored — back on ${run.workspace.originalRef}${run.workspace.userStash ? ' with your changes' : ''}`
+                    : live
+                      ? `on ${run.workspace.branch} while the agent works`
+                      : 'not restored yet'}
+                </dd>
+              </dl>
+              {run.workspace.restoreError && <p className="mt-3 text-xs text-red-700 whitespace-pre-wrap">{run.workspace.restoreError}</p>}
+              {!live && !run.workspace.restored && (
+                <Button size="sm" className="mt-3" onClick={() => act(() => runnerJson(`/runs/${id}/restore-folder`, 'POST'))}>
+                  Restore my folder
+                </Button>
+              )}
             </Card>
           )}
           {run.worktree && <DiffCard runId={id} live={live} />}

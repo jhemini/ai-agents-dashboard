@@ -42,8 +42,8 @@ import {
   updateTicket,
 } from './tickets/store';
 import { syncAgency, syncAll, syncStates } from './tickets/sync';
-import { respondToRequest, resumeRun, sendMessage, startRun, stopRun } from './runs/manager';
-import { getRun, listRequests, listRuns } from './runs/store';
+import { respondToRequest, restoreFolder, resumeRun, sendMessage, startRun, stopRun } from './runs/manager';
+import { getRun, listRequests, listRuns, updateRun } from './runs/store';
 import { worktreeDiff } from './runs/worktree';
 import { gitProblem, tools } from './tools';
 
@@ -238,7 +238,7 @@ router.get('/runs/:id', (_req, _res, { id }) => ({ ...getRun(id), ticket: getTic
 router.get('/runs/:id/diff', async (_req, _res, { id }) => {
   const run = getRun(id);
   if (!run.worktree || !run.baseBranch) return { commits: [], files: [], uncommitted: [] };
-  return worktreeDiff(run.worktree, run.baseBranch);
+  return worktreeDiff(run.worktree, run.baseBranch, run.branch ?? undefined);
 });
 
 router.post('/runs/:id/message', async (req, _res, { id }) => {
@@ -249,6 +249,13 @@ router.post('/runs/:id/message', async (req, _res, { id }) => {
 router.post('/runs/:id/stop', (_req, _res, { id }) => stopRun(id));
 
 router.post('/runs/:id/resume', (_req, _res, { id }) => resumeRun(id));
+
+router.post('/runs/:id/restore-folder', async (_req, _res, { id }) => {
+  const run = getRun(id);
+  // A manual retry after a failed restore (e.g. stash conflict you've since resolved).
+  if (run.workspace?.restoreError) updateRun(id, { workspace: { ...run.workspace, restoreError: null } });
+  return restoreFolder(id);
+});
 
 router.post('/runs/:id/requests/:requestId', async (req, _res, { requestId }) =>
   respondToRequest(requestId, await readJson<{ decision?: 'approve' | 'deny'; note?: string; answers?: Record<string, string> }>(req))

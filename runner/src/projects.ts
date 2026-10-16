@@ -9,6 +9,7 @@ import type {
   ProjectSuggestion,
   ProjectType,
   ProjectWithDetection,
+  WorkspaceMode,
 } from '../../shared/runner';
 import { getAgency, listAgencies } from './agencies';
 import { db } from './db';
@@ -29,6 +30,8 @@ interface ProjectRow {
   store_handle: string;
   default_branch: string;
   theme_password_secret: string;
+  workspace_mode: WorkspaceMode;
+  keep_files: string;
   brief: string;
   created_at: string;
   updated_at: string;
@@ -44,10 +47,24 @@ const toProject = (r: ProjectRow): Project => ({
   storeHandle: r.store_handle,
   defaultBranch: r.default_branch,
   themePasswordSecret: r.theme_password_secret,
+  workspaceMode: r.workspace_mode,
+  keepFiles: parseKeepFiles(r.keep_files),
   brief: r.brief,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
+
+const MODES: WorkspaceMode[] = ['worktree', 'main'];
+
+/** Keep-files are stored one per line; accept commas too. Paths are repo-relative. */
+export function parseKeepFiles(raw: string): string[] {
+  return raw
+    .split(/[\n,]/)
+    .map((f) => f.trim().replace(/^\.\//, ''))
+    .filter((f) => f && !f.startsWith('/') && !f.includes('..'));
+}
+
+const serializeKeepFiles = (v: string[] | string) => parseKeepFiles(Array.isArray(v) ? v.join('\n') : v).join('\n');
 
 const TYPES: ProjectType[] = ['theme', 'app', 'extension', 'other'];
 const KINDS: ProjectKind[] = ['build', 'retainer', 'adhoc'];
@@ -159,6 +176,8 @@ export interface ProjectInput {
   storeHandle?: string;
   defaultBranch?: string;
   themePasswordSecret?: string;
+  workspaceMode?: WorkspaceMode;
+  keepFiles?: string[] | string;
   brief?: string;
 }
 
@@ -183,6 +202,7 @@ function slugFor(name: string) {
 function checkEnums(input: ProjectInput) {
   if (input.type && !TYPES.includes(input.type)) throw new HttpError(400, 'Invalid project type');
   if (input.kind && !KINDS.includes(input.kind)) throw new HttpError(400, 'Invalid project kind');
+  if (input.workspaceMode && !MODES.includes(input.workspaceMode)) throw new HttpError(400, 'Invalid workspace mode');
 }
 
 export async function createProject(input: ProjectInput): Promise<Project> {
@@ -217,6 +237,9 @@ export async function createProject(input: ProjectInput): Promise<Project> {
     now,
     now
   );
+  if (input.workspaceMode || input.keepFiles !== undefined) {
+    return updateProject(id, { workspaceMode: input.workspaceMode, keepFiles: input.keepFiles });
+  }
   emit('project.saved', { id, created: true });
   return getProject(id);
 }
@@ -227,7 +250,7 @@ export function updateProject(id: string, input: ProjectInput): Project {
   if (input.agencyId) getAgency(input.agencyId);
   db.prepare(
     `UPDATE projects SET agency_id = ?, name = ?, type = ?, kind = ?, store_handle = ?, default_branch = ?,
-       theme_password_secret = ?, brief = ?, updated_at = ? WHERE id = ?`
+       theme_password_secret = ?, workspace_mode = ?, keep_files = ?, brief = ?, updated_at = ? WHERE id = ?`
   ).run(
     input.agencyId ?? p.agencyId,
     input.name?.trim() || p.name,
@@ -236,6 +259,8 @@ export function updateProject(id: string, input: ProjectInput): Project {
     input.storeHandle?.trim() ?? p.storeHandle,
     input.defaultBranch?.trim() || p.defaultBranch,
     input.themePasswordSecret?.trim() ?? p.themePasswordSecret,
+    input.workspaceMode ?? p.workspaceMode,
+    input.keepFiles !== undefined ? serializeKeepFiles(input.keepFiles) : p.keepFiles.join('\n'),
     input.brief ?? p.brief,
     new Date().toISOString(),
     id

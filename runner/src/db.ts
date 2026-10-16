@@ -169,6 +169,14 @@ const MIGRATIONS: string[] = [
   -- Your dashboard-only status override (todo | in_progress | review | done). Never sent to ClickUp/Jira.
   ALTER TABLE tickets ADD COLUMN local_status TEXT;
   `,
+  `
+  -- Where agents work: a separate git worktree (default) or directly in your repo folder.
+  ALTER TABLE projects ADD COLUMN workspace_mode TEXT NOT NULL DEFAULT 'worktree';
+  -- Main-folder mode: files left in place instead of stashed (newline/comma separated), e.g. agent-instructions.md
+  ALTER TABLE projects ADD COLUMN keep_files TEXT NOT NULL DEFAULT '';
+  -- Main-folder mode: what was stashed and which branch to return to (JSON MainFolderState).
+  ALTER TABLE runs ADD COLUMN workspace TEXT;
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

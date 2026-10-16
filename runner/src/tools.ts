@@ -41,10 +41,18 @@ async function detect(name: string, args: string[]): Promise<ToolStatus> {
 let cached: ToolStatus[] = [];
 let gitIssue: string | null = null;
 
-export async function detectTools() {
-  [cached, gitIssue] = await Promise.all([Promise.all(TOOLS.map((t) => detect(t.name, t.args))), gitConfigProblem()]);
-  return cached;
+let detection: Promise<ToolStatus[]> | null = null;
+
+export function detectTools() {
+  detection = (async () => {
+    [cached, gitIssue] = await Promise.all([Promise.all(TOOLS.map((t) => detect(t.name, t.args))), gitConfigProblem()]);
+    return cached;
+  })();
+  return detection;
 }
+
+/** Resolves once tools have been detected at least once (runs started right after boot wait for this). */
+export const toolsReady = () => detection ?? detectTools();
 
 export const tools = () => cached;
 export const gitProblem = () => gitIssue;

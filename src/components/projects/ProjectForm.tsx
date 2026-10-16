@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { Agency, Project, ProjectKind, ProjectType } from '../../../shared/runner';
+import type { Agency, Project, ProjectKind, ProjectType, WorkspaceMode } from '../../../shared/runner';
 import { runnerJson } from '@/lib/runner';
 import { Button } from '../ui/button';
 import { Field, Select } from '../ui/field';
@@ -19,6 +19,8 @@ export interface ProjectDraft {
   storeHandle: string;
   defaultBranch: string;
   themePasswordSecret: string;
+  workspaceMode: WorkspaceMode;
+  keepFiles: string;
   brief: string;
 }
 
@@ -31,6 +33,8 @@ export const emptyDraft = (agencyId = ''): ProjectDraft => ({
   storeHandle: '',
   defaultBranch: '',
   themePasswordSecret: '',
+  workspaceMode: 'worktree',
+  keepFiles: '',
   brief: '',
 });
 
@@ -146,6 +150,31 @@ export function ProjectForm({
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" placeholder={draft.themePasswordSecret ? '••••••••' : 'shptka_…'} />
           </Field>
         </div>
+      )}
+      <Field label="Where agents work">
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ['main', 'My main folder', 'Edits this repo folder directly. Your unrelated uncommitted changes are stashed (never committed) and restored on your branch when the run ends. One run at a time.'],
+              ['worktree', 'Separate worktree', 'A separate checkout per ticket. Your folder is never touched; several tickets can run at once.'],
+            ] as const
+          ).map(([mode, title, text]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => set('workspaceMode', mode)}
+              className={`text-left rounded-lg border p-3 transition-colors ${draft.workspaceMode === mode ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-200 hover:bg-slate-50'}`}
+            >
+              <span className="block text-sm font-medium text-slate-900">{title}</span>
+              <span className="block mt-1 text-xs text-slate-500 leading-snug">{text}</span>
+            </button>
+          ))}
+        </div>
+      </Field>
+      {draft.workspaceMode === 'main' && (
+        <Field label="Leave these files in place (don't stash)" hint="One per line, relative to the repo. They stay available to the agent but are never committed. Gitignored files are always left alone.">
+          <Textarea value={draft.keepFiles} onChange={(e) => set('keepFiles', e.target.value)} rows={2} placeholder="agent-instructions.md" className="font-mono text-xs" />
+        </Field>
       )}
       <Field label="Brief" hint="Context every agent gets for this project: stack quirks, client preferences, links.">
         <Textarea value={draft.brief} onChange={(e) => set('brief', e.target.value)} rows={4} />

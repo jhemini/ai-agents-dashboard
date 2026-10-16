@@ -19,6 +19,8 @@ export interface GuardContext {
   worktree: string;
   /** Roles other than dev don't change code. */
   canEdit: boolean;
+  /** Working directly in your repo folder, next to your own (stashed) changes and kept files. */
+  mainFolder?: boolean;
 }
 
 const allow: GuardVerdict = { decision: 'allow' };
@@ -85,7 +87,20 @@ function checkGit(args: string[], ctx: GuardContext): GuardVerdict {
     case 'commit':
       if (!ctx.canEdit) return deny('This role reviews only; it must not commit.');
       if (protectedBranches.has(ctx.branch)) return deny(`Refusing to commit on ${ctx.branch}.`);
+      if (ctx.mainFolder && rest.some((a) => a === '--all' || /^-[a-zA-Z]*a/.test(a))) {
+        return deny("You're in the developer's main folder: stage only the files you changed for this ticket (git add <paths>), then commit without -a.");
+      }
       return allow;
+    case 'add':
+      if (ctx.mainFolder && rest.some((a) => a === '.' || a === '-A' || a === '--all' || a === '*' || a === ':/' || /^-[a-zA-Z]*A/.test(a))) {
+        return deny("You're in the developer's main folder, which may hold files unrelated to this ticket. Stage only the files you changed (git add <paths>).");
+      }
+      return allow;
+    case 'stash': {
+      const action = positional[0] ?? 'push';
+      if (action === 'list' || action === 'show') return allow;
+      return deny("The dashboard manages stashes (they hold the developer's own uncommitted work). Don't stash, pop, apply or drop.");
+    }
     case 'checkout':
     case 'switch': {
       if (rest.includes('--') || rest.some((a) => a === '-p' || a === '--patch')) return allow; // restoring files, not switching

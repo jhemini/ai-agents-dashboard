@@ -8,7 +8,7 @@ const run = promisify(execFile);
 
 export const WORKTREES_DIR = join(DATA_DIR, 'worktrees');
 
-async function git(cwd: string, args: string[], timeout = 60_000): Promise<string> {
+export async function git(cwd: string, args: string[], timeout = 60_000): Promise<string> {
   try {
     const { stdout } = await run('git', ['-C', cwd, ...args], { timeout, maxBuffer: 10_000_000 });
     return stdout.trim();
@@ -18,7 +18,7 @@ async function git(cwd: string, args: string[], timeout = 60_000): Promise<strin
   }
 }
 
-const tryGit = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
+export const tryGit = (cwd: string, args: string[]) => git(cwd, args).catch(() => null);
 
 /**
  * An empty `gpg.format` in ~/.gitconfig makes `git commit` and `git log` die with
@@ -63,6 +63,34 @@ export function branchName(format: string, ticket: { key: string; title: string;
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Fetches origin when the repo has one. Returns the error text instead of throwing (offline is fine). */
+export async function fetchOrigin(repoPath: string): Promise<string | null> {
+  const hasOrigin = ((await tryGit(repoPath, ['remote'])) ?? '').split('\n').includes('origin');
+  if (!hasOrigin) return null;
+  return git(repoPath, ['fetch', '--prune', 'origin'], 120_000).then(
+    () => null,
+    (err: Error) => err.message
+  );
+}
+
+/** Existing branches whose name contains the ticket key, e.g. feature/PJ-5626-mobile-nav (local first, then origin). */
+export async function findTicketBranches(repoPath: string, ticketKey: string): Promise<{ local: string[]; remote: string[] }> {
+  const keyPattern = new RegExp(`(^|[/_-])${escapeRegex(ticketKey)}($|[/_-])`, 'i');
+  const local = (await git(repoPath, ['branch', '--list', '--format=%(refname:short)']))
+    .split('\n')
+    .filter((b) => b && keyPattern.test(b));
+  const remote = ((await tryGit(repoPath, ['branch', '-r', '--list', 'origin/*', '--format=%(refname:short)'])) ?? '')
+    .split('\n')
+    .map((b) => b.replace(/^origin\//, ''))
+    .filter((b) => b && b !== 'HEAD' && keyPattern.test(b));
+  return { local, remote };
+}
+
+/** origin/<base> when it exists (freshly fetched), else the local base branch. */
+export async function baseRef(repoPath: string, baseBranch: string): Promise<string> {
+  return (await tryGit(repoPath, ['rev-parse', '--verify', '--quiet', `origin/${baseBranch}`])) ? `origin/${baseBranch}` : baseBranch;
+}
+
 export interface PreparedWorktree {
   path: string;
   branch: string;
@@ -96,22 +124,8 @@ export async function prepareWorktree(opts: {
     return { path, branch, baseBranch, origin: 'reused-worktree', fetchError: null };
   }
 
-  const hasOrigin = ((await tryGit(repoPath, ['remote'])) ?? '').split('\n').includes('origin');
-  const fetchError = hasOrigin
-    ? await git(repoPath, ['fetch', '--prune', 'origin'], 120_000).then(
-        () => null,
-        (err: Error) => err.message
-      )
-    : null;
-
-  const keyPattern = new RegExp(`(^|[/_-])${escapeRegex(opts.ticketKey)}($|[/_-])`, 'i');
-  const local = (await git(repoPath, ['branch', '--list', '--format=%(refname:short)']))
-    .split('\n')
-    .filter((b) => b && keyPattern.test(b));
-  const remote = ((await tryGit(repoPath, ['branch', '-r', '--list', 'origin/*', '--format=%(refname:short)'])) ?? '')
-    .split('\n')
-    .map((b) => b.replace(/^origin\//, ''))
-    .filter((b) => b && b !== 'HEAD' && keyPattern.test(b));
+  const fetchError = await fetchOrigin(repoPath);
+  const { local, remote } = await findTicketBranches(repoPath, opts.ticketKey);
 
   mkdirSync(join(WORKTREES_DIR, opts.projectId), { recursive: true });
 
@@ -129,8 +143,7 @@ export async function prepareWorktree(opts: {
     } else {
       branch = branchName(opts.branchFormat, { key: opts.ticketKey, title: opts.ticketTitle, issueType: opts.issueType, tags: opts.tags });
       origin = 'new';
-      const start = (await tryGit(repoPath, ['rev-parse', '--verify', '--quiet', `origin/${baseBranch}`])) ? `origin/${baseBranch}` : baseBranch;
-      await git(repoPath, ['worktree', 'add', '--no-track', '-b', branch, path, start]);
+      await git(repoPath, ['worktree', 'add', '--no-track', '-b', branch, path, await baseRef(repoPath, baseBranch)]);
     }
   } catch (err) {
     const message = (err as Error).message;
@@ -145,14 +158,20 @@ export async function prepareWorktree(opts: {
   return { path, branch, baseBranch, origin, fetchError };
 }
 
-/** Commits and changed files on the ticket branch compared with its base. */
-export async function worktreeDiff(path: string, baseBranch: string) {
-  const base = (await tryGit(path, ['rev-parse', '--verify', '--quiet', `origin/${baseBranch}`])) ? `origin/${baseBranch}` : baseBranch;
-  const mergeBase = (await tryGit(path, ['merge-base', base, 'HEAD'])) ?? base;
+/**
+ * Commits and changed files on the ticket branch compared with its base. Works by branch name, so it stays
+ * correct in main-folder mode after the folder has been switched back to your own branch.
+ */
+export async function worktreeDiff(path: string, baseBranch: string, branch?: string) {
+  const tip = branch || 'HEAD';
+  const base = await baseRef(path, baseBranch);
+  const mergeBase = (await tryGit(path, ['merge-base', base, tip])) ?? base;
+  const onBranch = !branch || (await tryGit(path, ['branch', '--show-current'])) === branch;
   const [log, numstat, status] = await Promise.all([
-    tryGit(path, ['log', '--format=%h\t%s', `${mergeBase}..HEAD`]),
-    tryGit(path, ['diff', '--numstat', mergeBase]),
-    tryGit(path, ['status', '--porcelain']),
+    tryGit(path, ['log', '--format=%h\t%s', `${mergeBase}..${tip}`]),
+    // Committed changes on the branch, plus the working tree when the folder is on that branch.
+    tryGit(path, onBranch ? ['diff', '--numstat', mergeBase] : ['diff', '--numstat', mergeBase, tip]),
+    onBranch ? tryGit(path, ['status', '--porcelain']) : Promise.resolve(''),
   ]);
   return {
     commits: (log ?? '')

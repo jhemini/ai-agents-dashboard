@@ -161,6 +161,7 @@ export interface IntegrationTestResult {
 // --- Projects ------------------------------------------------------------------
 
 export type ProjectType = 'theme' | 'app' | 'extension' | 'other';
+export type WorkspaceMode = 'worktree' | 'main';
 export type ProjectKind = 'build' | 'retainer' | 'adhoc';
 
 export interface ProjectDetection {
@@ -187,6 +188,10 @@ export interface Project {
   defaultBranch: string;
   /** Name of a Keychain secret holding the Theme Access password, if the store needs one. */
   themePasswordSecret: string;
+  /** "main" = agents work directly in repoPath, stashing your unrelated changes and restoring them afterwards. */
+  workspaceMode: WorkspaceMode;
+  /** Main-folder mode: untracked/changed files to leave in place instead of stashing. */
+  keepFiles: string[];
   brief: string;
   createdAt: string;
   updatedAt: string;
@@ -305,9 +310,27 @@ export interface Run extends RunSummary {
   workingMs: number;
   waitingMs: number;
   pendingRequests: number;
+  /** Set for main-folder runs. */
+  workspace: MainFolderState | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
+}
+
+/** Main-folder mode bookkeeping for a run: what to restore when it ends. */
+export interface MainFolderState {
+  mode: 'main';
+  repoPath: string;
+  /** Branch (or commit, if detached) your folder was on before the run. */
+  originalRef: string;
+  originalIsBranch: boolean;
+  /** Message of the stash holding your uncommitted changes, or null if there were none. */
+  userStash: string | null;
+  keepFiles: string[];
+  /** Ticket branch the agent worked on. */
+  branch: string;
+  restored: boolean;
+  restoreError: string | null;
 }
 
 export interface RunWithTicket extends Run {

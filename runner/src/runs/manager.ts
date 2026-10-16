@@ -8,7 +8,7 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { Run, RunLogPayload } from '../../../shared/runner';
+import type { MainFolderState, Run, RunLogPayload } from '../../../shared/runner';
 import { getAgency } from '../agencies';
 import { DATA_DIR, VERSION } from '../config';
 import { db } from '../db';
@@ -19,11 +19,12 @@ import { readProfile } from '../profiles';
 import { getProject } from '../projects';
 import { readRules } from '../rules';
 import { clearLocalStatus, getTicket } from '../tickets/store';
-import { tools } from '../tools';
+import { tools, toolsReady } from '../tools';
 import { checkTool, type GuardContext } from './guards';
 import { agencyProse, roleDefinition, systemAppend, ticketPrompt } from './prompt';
 import { createRequest, createRun, getRequest, getRun, resolveRequest, updateRun } from './store';
 import { toLogEntries } from './transcript';
+import { prepareMainFolder, restoreMainFolder } from './mainfolder';
 import { gitConfigProblem, prepareWorktree } from './worktree';
 
 /** Push-based async iterable feeding user messages into a streaming-input session. */
@@ -88,16 +89,52 @@ function busySlots(agencyId: string, role: string): number {
   return n;
 }
 
+/** Main-folder projects have one folder, so only one run (any role) can use it at a time. */
+function mainFolderBusy(projectId: string | null): boolean {
+  if (!projectId) return false;
+  const mode = db.prepare('SELECT workspace_mode FROM projects WHERE id = ?').get(projectId) as { workspace_mode: string } | undefined;
+  if (mode?.workspace_mode !== 'main') return false;
+  const { n } = db
+    .prepare("SELECT COUNT(*) AS n FROM runs WHERE project_id = ? AND status IN ('starting', 'running', 'waiting')")
+    .get(projectId) as { n: number };
+  return n > 0;
+}
+
 /** Starts queued runs whose agency/role has a free slot (AGENCY.md `concurrency`, default 1 per role). */
 export function processQueue() {
-  const queued = db.prepare("SELECT id, agency_id, role FROM runs WHERE status = 'queued' ORDER BY created_at").all() as {
+  const queued = db.prepare("SELECT id, agency_id, role, project_id FROM runs WHERE status = 'queued' ORDER BY created_at").all() as {
     id: string;
     agency_id: string;
     role: string;
+    project_id: string | null;
   }[];
   for (const r of queued) {
     if (active.has(r.id)) continue;
+    if (mainFolderBusy(r.project_id)) continue;
     if (busySlots(r.agency_id, r.role) < concurrencyFor(r.agency_id)) void launch(r.id);
+  }
+}
+
+/** Puts a main-folder project back the way you left it (switch back + pop your stash). Safe to call repeatedly. */
+export async function restoreFolder(runId: string): Promise<Run> {
+  const run = getRun(runId);
+  if (!run.workspace || run.workspace.restored) return run;
+  if (active.has(runId)) throw new HttpError(409, 'The run is still active — stop it first');
+  const ticket = getTicket(run.ticketId);
+  const { state, notes } = await restoreMainFolder(run.workspace, ticket.key);
+  for (const note of notes) log(runId, { kind: 'info', text: note });
+  if (state.restoreError) log(runId, { kind: 'error', text: `Couldn't fully restore your folder: ${state.restoreError}` });
+  return updateRun(runId, { workspace: state });
+}
+
+/** After a restart: restore folders of main-folder runs that ended without being put back. */
+export async function restorePendingFolders() {
+  const rows = db
+    .prepare("SELECT id FROM runs WHERE workspace IS NOT NULL AND status NOT IN ('queued', 'starting', 'running', 'waiting')")
+    .all() as { id: string }[];
+  for (const { id } of rows) {
+    const run = getRun(id);
+    if (run.workspace && !run.workspace.restored && !run.workspace.restoreError) await restoreFolder(id).catch(() => {});
   }
 }
 
@@ -139,6 +176,7 @@ async function launch(runId: string) {
   const entry: ActiveRun = { runId, query: null, input: new InputQueue(), abort: new AbortController(), pending: new Map(), stopped: false };
   active.set(runId, entry);
   const stderrTail: string[] = [];
+  let mainFolder: MainFolderState | null = null;
 
   try {
     let run = updateRun(runId, { status: 'starting', error: null });
@@ -148,6 +186,7 @@ async function launch(runId: string) {
     const rulesState = readRules(agency.profileDir);
 
     // --- Preflight ---------------------------------------------------------------------
+    await toolsReady();
     const claude = tools().find((t) => t.name === 'claude' && t.found)?.path;
     if (!claude) throw new Error('The claude CLI was not found on this machine.');
     if (!readProfile(agency.profileDir).account.email) {
@@ -163,7 +202,28 @@ async function launch(runId: string) {
     let cwd: string;
     let branch = '';
     let baseBranch = project?.defaultBranch ?? '';
-    if (project) {
+    if (project?.workspaceMode === 'main') {
+      const prepared = await prepareMainFolder({
+        repoPath: project.repoPath,
+        runId,
+        ticketKey: ticket.key,
+        ticketTitle: ticket.title,
+        issueType: ticket.issueType,
+        tags: ticket.tags,
+        baseBranch: project.defaultBranch,
+        branchFormat: rulesState.rules?.branching?.format ?? '{type}/{id}-{slug}',
+        keepFiles: project.keepFiles,
+      });
+      mainFolder = prepared.state;
+      cwd = project.repoPath;
+      branch = prepared.state.branch;
+      const how = { 'already-on-branch': 'already checked out', 'existing-local': 'existing branch', 'existing-remote': 'existing remote branch', new: `new branch from ${baseBranch}` }[prepared.origin];
+      log(runId, { kind: 'info', text: `Working in your main folder ${cwd} · ${branch} (${how}); you were on ${prepared.state.originalRef}` });
+      if (prepared.stashedYourChanges) log(runId, { kind: 'info', text: 'Stashed your uncommitted changes (not committed); they come back when the run ends.' });
+      if (prepared.restoredTicketWip) log(runId, { kind: 'info', text: "Restored the agent's unfinished changes from the previous run on this ticket." });
+      if (prepared.fetchError) log(runId, { kind: 'error', text: `git fetch failed, using local refs: ${prepared.fetchError}` });
+      run = updateRun(runId, { worktree: cwd, branch, baseBranch, workspace: mainFolder });
+    } else if (project) {
       const wt = await prepareWorktree({
         repoPath: project.repoPath,
         projectId: project.id,
@@ -188,7 +248,7 @@ async function launch(runId: string) {
       mkdirSync(cwd, { recursive: true });
     }
 
-    const guardCtx: GuardContext = { branch, baseBranch, worktree: cwd, canEdit: def.canEdit && Boolean(project) };
+    const guardCtx: GuardContext = { branch, baseBranch, worktree: cwd, canEdit: def.canEdit && Boolean(project), mainFolder: Boolean(mainFolder) };
 
     // --- Permissions -------------------------------------------------------------------
     const ask = (kind: 'approval' | 'question', toolName: string, input: Record<string, unknown>, reason: string, signal: AbortSignal) =>
@@ -256,7 +316,15 @@ async function launch(runId: string) {
         systemPrompt: {
           type: 'preset',
           preset: 'claude_code',
-          append: systemAppend({ role: run.role, agency, agencyRules: agencyProse(rulesState.raw), branch, baseBranch, worktree: cwd }),
+          append: systemAppend({
+            role: run.role,
+            agency,
+            agencyRules: agencyProse(rulesState.raw),
+            branch,
+            baseBranch,
+            worktree: cwd,
+            mainFolder: mainFolder ? { keepFiles: mainFolder.keepFiles } : undefined,
+          }),
         },
         permissionMode: 'default',
         canUseTool,
@@ -301,7 +369,7 @@ async function launch(runId: string) {
     if (shuttingDown) return; // abortAll() already marked it interrupted
     if (entry.stopped) updateRun(runId, { status: 'stopped' });
     else if (finalError) updateRun(runId, { status: 'failed', error: finalError });
-    else updateRun(runId, { status: 'completed' });
+    else updateRun(runId, { status: 'completed', error: null });
   } catch (err) {
     const message = (err as Error).message;
     if (shuttingDown) return;
@@ -318,6 +386,8 @@ async function launch(runId: string) {
       resolve({ behavior: 'deny', message: 'The run ended.' });
     }
     active.delete(runId);
+    // Main-folder mode: put your folder back (on shutdown this happens on the next start instead).
+    if (mainFolder && !shuttingDown) await restoreFolder(runId).catch((err: Error) => log(runId, { kind: 'error', text: err.message }));
     if (!shuttingDown) processQueue();
   }
 }
