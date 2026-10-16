@@ -15,6 +15,7 @@ import { getAgency, listAgencies } from './agencies';
 import { db } from './db';
 import { emit } from './events';
 import { HttpError } from './http';
+import { resolveIdentity, validateIdentity } from './identity';
 import { expandHome, HOME } from './paths';
 import { readProfile } from './profiles';
 
@@ -33,6 +34,8 @@ interface ProjectRow {
   workspace_mode: WorkspaceMode;
   keep_files: string;
   share_files: string;
+  git_name: string;
+  git_email: string;
   brief: string;
   created_at: string;
   updated_at: string;
@@ -51,6 +54,8 @@ const toProject = (r: ProjectRow): Project => ({
   workspaceMode: r.workspace_mode,
   keepFiles: parseKeepFiles(r.keep_files),
   shareFiles: parseKeepFiles(r.share_files),
+  gitName: r.git_name,
+  gitEmail: r.git_email,
   brief: r.brief,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -166,7 +171,16 @@ export function getProject(id: string): Project {
 }
 
 export async function listProjectsWithDetection(agencyId?: string): Promise<ProjectWithDetection[]> {
-  return Promise.all(listProjects(agencyId).map(async (p) => ({ ...p, detection: await detectProject(p.repoPath) })));
+  return Promise.all(
+    listProjects(agencyId).map(async (p) => ({ ...p, detection: await detectProject(p.repoPath), identity: resolveIdentity(getAgency(p.agencyId), p) }))
+  );
+}
+
+/** Blank email clears the override (falls back to folder rule / agency). */
+function projectIdentity(input: ProjectInput, p: Project): [string, string] {
+  if (input.gitEmail === undefined && input.gitName === undefined) return [p.gitName, p.gitEmail];
+  const identity = validateIdentity({ name: input.gitName ?? p.gitName, email: input.gitEmail ?? p.gitEmail }, 'Commit as');
+  return [identity?.name ?? '', identity?.email ?? ''];
 }
 
 export interface ProjectInput {
@@ -181,6 +195,8 @@ export interface ProjectInput {
   workspaceMode?: WorkspaceMode;
   keepFiles?: string[] | string;
   shareFiles?: string[] | string;
+  gitName?: string;
+  gitEmail?: string;
   brief?: string;
 }
 
@@ -240,8 +256,14 @@ export async function createProject(input: ProjectInput): Promise<Project> {
     now,
     now
   );
-  if (input.workspaceMode || input.keepFiles !== undefined || input.shareFiles !== undefined) {
-    return updateProject(id, { workspaceMode: input.workspaceMode, keepFiles: input.keepFiles, shareFiles: input.shareFiles });
+  if (input.workspaceMode || input.keepFiles !== undefined || input.shareFiles !== undefined || input.gitEmail) {
+    return updateProject(id, {
+      workspaceMode: input.workspaceMode,
+      keepFiles: input.keepFiles,
+      shareFiles: input.shareFiles,
+      gitName: input.gitName,
+      gitEmail: input.gitEmail,
+    });
   }
   emit('project.saved', { id, created: true });
   return getProject(id);
@@ -253,7 +275,7 @@ export function updateProject(id: string, input: ProjectInput): Project {
   if (input.agencyId) getAgency(input.agencyId);
   db.prepare(
     `UPDATE projects SET agency_id = ?, name = ?, type = ?, kind = ?, store_handle = ?, default_branch = ?,
-       theme_password_secret = ?, workspace_mode = ?, keep_files = ?, share_files = ?, brief = ?, updated_at = ? WHERE id = ?`
+       theme_password_secret = ?, workspace_mode = ?, keep_files = ?, share_files = ?, git_name = ?, git_email = ?, brief = ?, updated_at = ? WHERE id = ?`
   ).run(
     input.agencyId ?? p.agencyId,
     input.name?.trim() || p.name,
@@ -265,6 +287,7 @@ export function updateProject(id: string, input: ProjectInput): Project {
     input.workspaceMode ?? p.workspaceMode,
     input.keepFiles !== undefined ? serializeKeepFiles(input.keepFiles) : p.keepFiles.join('\n'),
     input.shareFiles !== undefined ? serializeKeepFiles(input.shareFiles) : p.shareFiles.join('\n'),
+    ...projectIdentity(input, p),
     input.brief ?? p.brief,
     new Date().toISOString(),
     id

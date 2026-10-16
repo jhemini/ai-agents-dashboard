@@ -98,3 +98,11 @@ test('main folder: no blanket staging; stashes are off-limits everywhere', () =>
   assert.equal(verdict('git stash drop stash@{0}', main), 'deny');
   assert.equal(verdict('git stash list'), 'allow');
 });
+
+test("agents can't override the commit identity", () => {
+  assert.equal(verdict('git config user.email someone@else.com'), 'deny');
+  assert.equal(verdict('git config user.name "Bot"'), 'deny');
+  assert.equal(verdict('git -c user.email=x@y.z commit -m "PJ-1: x"'), 'deny');
+  assert.equal(verdict('git config user.email'), 'allow', 'reading it is fine');
+  assert.equal(verdict('git config core.autocrlf false'), 'allow');
+});

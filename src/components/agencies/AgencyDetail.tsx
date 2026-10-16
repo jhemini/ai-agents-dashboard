@@ -28,12 +28,15 @@ function OverviewTab({ agency }: { agency: AgencyDetailData }) {
   const [name, setName] = useState(agency.name);
   const [color, setColor] = useState(agency.color);
   const [ticketSource, setTicketSource] = useState<TicketSource>(agency.ticketSource);
+  const [gitName, setGitName] = useState(agency.gitName);
+  const [gitEmail, setGitEmail] = useState(agency.gitEmail);
   const [status, setStatus] = useState<string | null>(null);
-  const dirty = name !== agency.name || color !== agency.color || ticketSource !== agency.ticketSource;
+  const dirty =
+    name !== agency.name || color !== agency.color || ticketSource !== agency.ticketSource || gitName !== agency.gitName || gitEmail !== agency.gitEmail;
 
   const save = async () => {
     try {
-      await runnerJson(`/agencies/${agency.id}`, 'PUT', { name, color, ticketSource });
+      await runnerJson(`/agencies/${agency.id}`, 'PUT', { name, color, ticketSource, gitName, gitEmail });
       setStatus('Saved');
     } catch (err) {
       setStatus((err as Error).message);
@@ -85,6 +88,17 @@ function OverviewTab({ agency }: { agency: AgencyDetailData }) {
               <option value="none">None</option>
             </Select>
           </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Agents commit as (name)">
+              <Input value={gitName} onChange={(e) => setGitName(e.target.value)} placeholder="Jhem Ferrer" />
+            </Field>
+            <Field label="Email">
+              <Input value={gitEmail} onChange={(e) => setGitEmail(e.target.value)} placeholder="you@agency.com" />
+            </Field>
+          </div>
+          <p className="text-xs text-slate-400">
+            Used for every commit this agency&apos;s agents make, whatever GitKraken profile is active. Projects and folder rules (Settings) can override it.
+          </p>
           <div className="flex items-center justify-between pt-2">
             <Button variant="ghost" onClick={remove} className="text-red-600">
               <Trash2 className="w-4 h-4" /> Remove agency

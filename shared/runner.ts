@@ -104,6 +104,9 @@ export interface Agency {
   color: string;
   profileDir: string;
   ticketSource: TicketSource;
+  /** Commit identity for this agency's agents. */
+  gitName: string;
+  gitEmail: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -200,6 +203,9 @@ export interface Project {
   keepFiles: string[];
   /** Paths symlinked from repoPath into QA worktrees (node_modules, ignored config) so QA needs no setup. */
   shareFiles: string[];
+  /** Optional commit identity override for this repo (blank = use folder rule / agency). */
+  gitName: string;
+  gitEmail: string;
   brief: string;
   createdAt: string;
   updatedAt: string;
@@ -207,6 +213,24 @@ export interface Project {
 
 export interface ProjectWithDetection extends Project {
   detection: ProjectDetection;
+  /** Who agent commits in this repo are attributed to, and why. */
+  identity: ResolvedIdentity | null;
+}
+
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+export interface ResolvedIdentity extends GitIdentity {
+  source: 'project' | 'folder' | 'agency';
+  /** Folder rule that matched, when source is "folder". */
+  folder?: string;
+}
+
+/** Repos under `folder` (e.g. ~/Chaptr) commit as this identity, whatever agency they're under. */
+export interface IdentityRule extends GitIdentity {
+  folder: string;
 }
 
 export interface ProjectSuggestion {

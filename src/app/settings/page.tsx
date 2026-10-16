@@ -1,14 +1,16 @@
 import { PageHeader } from '@/components/PageHeader';
+import { IdentityRulesPanel } from '@/components/IdentityRulesPanel';
 import { SecretsPanel } from '@/components/SecretsPanel';
 
 export default function SettingsPage() {
   return (
     <>
       <PageHeader
-        title="Secrets"
-        description="API tokens for ClickUp, Jira, Slack and Theme Access passwords. Phase 1 adds per-agency forms on top of this."
+        title="Settings"
+        description="Stored secrets (API tokens, Theme Access passwords) and commit identity rules."
       />
       <SecretsPanel />
+      <IdentityRulesPanel />
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { DATA_DIR, HOST, PORT, VERSION } from './config';
 import { listAgencies, seedAgencies } from './agencies';
+import { seedIdentities } from './identity';
 import { emit } from './events';
 import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
@@ -34,6 +35,7 @@ const server = createServer((req, res) => void router.handle(req, res));
 // can't be mistaken for one the restart interrupted.
 async function main() {
   seedAgencies();
+  seedIdentities();
   expireStaleRuns();
   const detecting = detectTools();
   await restorePendingFolders();

@@ -122,6 +122,8 @@ export function ProjectsPanel() {
                           workspaceMode: p.workspaceMode,
                           keepFiles: p.keepFiles.join('\n'),
                           shareFiles: p.shareFiles.join('\n'),
+                          gitName: p.gitName,
+                          gitEmail: p.gitEmail,
                           brief: p.brief,
                         })
                       }
@@ -133,6 +135,13 @@ export function ProjectsPanel() {
                           {p.kind !== 'retainer' && <span className="ml-2 text-xs font-normal text-slate-400">{p.kind}</span>}
                         </p>
                         <p className="text-xs text-slate-400 font-mono truncate">{home(p.repoPath)}</p>
+                        <p className="text-[11px] text-slate-500 truncate" title={p.identity ? `From ${p.identity.source === 'folder' ? `folder rule ${p.identity.folder}` : p.identity.source}` : undefined}>
+                          {p.identity ? (
+                            <>commits as {p.identity.email}{p.identity.source !== 'agency' && <span className="text-slate-400"> ({p.identity.source === 'folder' ? p.identity.folder : 'project'})</span>}</>
+                          ) : (
+                            <span className="text-amber-700">no commit identity set</span>
+                          )}
+                        </p>
                       </div>
                       {p.workspaceMode === 'main' && <Badge variant="info">main folder</Badge>}
                       <DetectionBadges d={p.detection} type={p.type} />

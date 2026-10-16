@@ -12,6 +12,7 @@ import type {
 import { db } from './db';
 import { emit } from './events';
 import { HttpError } from './http';
+import { validateIdentity } from './identity';
 import { DEFAULT_PROFILE_DIR, expandHome, HOME } from './paths';
 import { discoverProfileDirs, readProfile } from './profiles';
 import { readRules } from './rules';
@@ -23,6 +24,8 @@ interface AgencyRow {
   color: string;
   profile_dir: string;
   ticket_source: TicketSource;
+  git_name: string;
+  git_email: string;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +36,8 @@ const toAgency = (r: AgencyRow): Agency => ({
   color: r.color,
   profileDir: r.profile_dir,
   ticketSource: r.ticket_source,
+  gitName: r.git_name,
+  gitEmail: r.git_email,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -190,6 +195,8 @@ export interface AgencyInput {
   profileDir?: string;
   ticketSource?: TicketSource;
   createProfileDir?: boolean;
+  gitName?: string;
+  gitEmail?: string;
 }
 
 export function createAgency(input: AgencyInput): { agency: Agency; createdProfileDir: boolean } {
@@ -226,10 +233,16 @@ export function updateAgency(id: string, input: AgencyInput): Agency {
   const name = input.name?.trim() || current.name;
   const color = input.color || current.color;
   const ticketSource = input.ticketSource ?? current.ticketSource;
-  db.prepare('UPDATE agencies SET name = ?, color = ?, ticket_source = ?, updated_at = ? WHERE id = ?').run(
+  const identity =
+    input.gitEmail !== undefined || input.gitName !== undefined
+      ? validateIdentity({ name: input.gitName ?? current.gitName, email: input.gitEmail ?? current.gitEmail }, 'Commit identity')
+      : { name: current.gitName, email: current.gitEmail };
+  db.prepare('UPDATE agencies SET name = ?, color = ?, ticket_source = ?, git_name = ?, git_email = ?, updated_at = ? WHERE id = ?').run(
     name,
     color,
     ticketSource,
+    identity?.name ?? '',
+    identity?.email ?? '',
     new Date().toISOString(),
     id
   );

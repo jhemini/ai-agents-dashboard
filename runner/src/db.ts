@@ -188,6 +188,17 @@ const MIGRATIONS: string[] = [
 config.yml
 .env';
   `,
+  `
+  -- Who agent commits are attributed to: project override > folder rule > agency.
+  ALTER TABLE agencies ADD COLUMN git_name TEXT NOT NULL DEFAULT '';
+  ALTER TABLE agencies ADD COLUMN git_email TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN git_name TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN git_email TEXT NOT NULL DEFAULT '';
+  CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

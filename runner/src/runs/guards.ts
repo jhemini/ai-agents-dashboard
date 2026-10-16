@@ -128,7 +128,11 @@ function checkGit(args: string[], ctx: GuardContext): GuardVerdict {
     case 'remote':
       return ['add', 'remove', 'rm', 'set-url', 'rename'].includes(positional[0] ?? '') ? approval('Change git remotes') : allow;
     case 'config':
-      return rest.includes('--global') || rest.includes('--system') ? deny('Agents must not change your global git config.') : allow;
+      if (rest.includes('--global') || rest.includes('--system')) return deny('Agents must not change your global git config.');
+      if (positional.some((a) => /^user\.(name|email)$/i.test(a)) && positional.length > 1) {
+        return deny('The commit identity is set by the dashboard for this agency/project. Don\'t change user.name / user.email.');
+      }
+      return allow;
     default:
       return allow;
   }
@@ -166,6 +170,9 @@ function checkSegment(segment: string, ctx: GuardContext): GuardVerdict {
   const cmd = words[0].split('/').pop()!;
 
   const git = gitArgs([cmd, ...words.slice(1)]);
+  if (git && words.some((w, i) => words[i - 1] === '-c' && /^user\.(name|email)=/i.test(w))) {
+    return deny('The commit identity is set by the dashboard for this agency/project. Don\'t override it with -c user.*.');
+  }
   if (git) return checkGit(git, ctx);
   if (cmd === 'shopify') return checkShopify(words);
   if (cmd === 'gh') return checkGh(words);

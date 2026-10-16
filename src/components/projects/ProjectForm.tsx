@@ -22,6 +22,8 @@ export interface ProjectDraft {
   workspaceMode: WorkspaceMode;
   keepFiles: string;
   shareFiles: string;
+  gitName: string;
+  gitEmail: string;
   brief: string;
 }
 
@@ -37,6 +39,8 @@ export const emptyDraft = (agencyId = ''): ProjectDraft => ({
   workspaceMode: 'worktree',
   keepFiles: '',
   shareFiles: 'node_modules\nconfig.yml\n.env',
+  gitName: '',
+  gitEmail: '',
   brief: '',
 });
 
@@ -184,6 +188,14 @@ export function ProjectForm({
       >
         <Textarea value={draft.shareFiles} onChange={(e) => set('shareFiles', e.target.value)} rows={2} className="font-mono text-xs" />
       </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Commit as (optional)" hint="Leave blank to use a folder rule or the agency's identity.">
+          <Input value={draft.gitName} onChange={(e) => set('gitName', e.target.value)} placeholder="Name" />
+        </Field>
+        <Field label="Email">
+          <Input value={draft.gitEmail} onChange={(e) => set('gitEmail', e.target.value)} placeholder="you@client.com" />
+        </Field>
+      </div>
       <Field label="Brief" hint="Context every agent gets for this project: stack quirks, client preferences, links.">
         <Textarea value={draft.brief} onChange={(e) => set('brief', e.target.value)} rows={4} />
       </Field>

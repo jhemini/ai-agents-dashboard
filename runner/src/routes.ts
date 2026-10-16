@@ -1,4 +1,5 @@
-import type { IntegrationKind, RunnerHealth } from '../../shared/runner';
+import type { IdentityRule, IntegrationKind, RunnerHealth } from '../../shared/runner';
+import { identityRules, resolveIdentity, setIdentityRules } from './identity';
 import {
   type AgencyInput,
   clearIntegration,
@@ -96,6 +97,17 @@ router.delete('/secrets/:name', async (_req, _res, { name }) => {
   return { ok: true };
 });
 
+// --- Commit identity rules ---------------------------------------------------
+
+router.get('/settings/identity-rules', () => identityRules());
+
+router.put('/settings/identity-rules', async (req) => {
+  const { rules } = await readJson<{ rules?: IdentityRule[] }>(req);
+  const saved = setIdentityRules(rules ?? []);
+  emit('project.saved', { identityRules: true }); // project identities may have changed
+  return saved;
+});
+
 // --- Agencies & profiles -----------------------------------------------------
 
 router.get('/agencies', () => listAgencies().map(withProfile));
@@ -179,7 +191,7 @@ router.post('/projects', async (req) => createProject(await readJson<ProjectInpu
 
 router.get('/projects/:id', async (_req, _res, { id }) => {
   const project = getProject(id);
-  return { ...project, detection: await detectProject(project.repoPath) };
+  return { ...project, detection: await detectProject(project.repoPath), identity: resolveIdentity(getAgency(project.agencyId), project) };
 });
 
 router.put('/projects/:id', async (req, _res, { id }) => updateProject(id, await readJson<ProjectInput>(req)));

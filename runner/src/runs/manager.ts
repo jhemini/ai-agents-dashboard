@@ -10,6 +10,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import type { MainFolderState, QaReport, Run, RunLogPayload } from '../../../shared/runner';
 import { getAgency } from '../agencies';
+import { identityEnv, resolveIdentity } from '../identity';
 import { DATA_DIR, VERSION } from '../config';
 import { db } from '../db';
 import { emit } from '../events';
@@ -211,6 +212,10 @@ async function launch(runId: string) {
 
     // --- Workspace ---------------------------------------------------------------------
     const project = run.projectId ? getProject(run.projectId) : null;
+    const identity = resolveIdentity(agency, project);
+    if (def.canEdit && !identity) {
+      throw new Error(`No commit identity for ${agency.name}. Set it on Agencies → ${agency.name} → Overview (or a "Commit as" on the project).`);
+    }
     let cwd: string;
     let branch = '';
     let baseBranch = project?.defaultBranch ?? '';
@@ -348,7 +353,11 @@ async function launch(runId: string) {
       prompt: entry.input,
       options: {
         cwd,
-        env: { ...profileEnv(agency.profileDir), CLAUDE_AGENT_SDK_CLIENT_APP: `agent-dashboard/${VERSION}` },
+        env: {
+          ...profileEnv(agency.profileDir),
+          ...(identity ? identityEnv(identity) : {}),
+          CLAUDE_AGENT_SDK_CLIENT_APP: `agent-dashboard/${VERSION}`,
+        },
         pathToClaudeCodeExecutable: claude,
         settingSources: ['user', 'project', 'local'],
         systemPrompt: {
@@ -378,6 +387,10 @@ async function launch(runId: string) {
     });
     entry.query = q;
     updateRun(runId, { status: 'running' });
+    if (identity && def.canEdit) {
+      const why = identity.source === 'project' ? 'project setting' : identity.source === 'folder' ? `folder rule ${identity.folder}` : `${agency.name} identity`;
+      log(runId, { kind: 'info', text: `Commits as ${identity.name} <${identity.email}> (${why})` });
+    }
 
     let finalError: string | null = null;
     for await (const msg of q) {

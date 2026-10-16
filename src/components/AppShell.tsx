@@ -30,7 +30,7 @@ const NAV: NavItem[] = [
   { href: '/agencies', label: 'Agencies', icon: Building2 },
   { href: '/projects', label: 'Projects', icon: FolderGit2 },
   { href: '/reports', label: 'Reports', icon: BarChart3, phase: 6 },
-  { href: '/settings', label: 'Secrets', icon: KeyRound },
+  { href: '/settings', label: 'Settings', icon: KeyRound },
 ];
 
 function RunnerStatus() {
