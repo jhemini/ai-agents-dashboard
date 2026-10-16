@@ -106,3 +106,30 @@ test('manual tickets: create, edit source-ish fields, Figma from brief, delete',
   assert.throws(() => store.getTicket(m.id), /not found/);
   assert.throws(() => store.deleteTicket('clickup:2'), /Only manual/);
 });
+
+test('board placement: live run > your override > finished dev run > source status', () => {
+  const { boardPlacement } = store;
+  assert.deepEqual(boardPlacement('todo', 'done', { role: 'dev', status: 'running' }), { board: 'running', boardReason: 'agent_running' });
+  assert.deepEqual(boardPlacement('todo', 'done', { role: 'qa', status: 'waiting' }), { board: 'running', boardReason: 'agent_running' });
+  assert.deepEqual(boardPlacement('todo', 'review', { role: 'dev', status: 'completed' }), { board: 'review', boardReason: 'override' });
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'dev', status: 'completed' }), { board: 'done', boardReason: 'agent_done' });
+  assert.deepEqual(boardPlacement('in_progress', null, { role: 'coo', status: 'completed' }), { board: 'in_progress', boardReason: 'source' }, 'only dev runs finish a ticket');
+  assert.deepEqual(boardPlacement('todo', null, { role: 'dev', status: 'failed' }), { board: 'todo', boardReason: 'source' });
+  assert.deepEqual(boardPlacement('review', null, undefined), { board: 'review', boardReason: 'source' });
+});
+
+test('dashboard status override is stored locally, survives syncs, and can be cleared', () => {
+  const t = store.updateTicket('clickup:2', { localStatus: 'done' });
+  assert.equal(t.localStatus, 'done');
+  assert.equal(t.board, 'done');
+  assert.equal(t.statusCategory, 'in_progress', 'source status untouched');
+  store.applySync('test', 'clickup', [ticket('1'), ticket('2', { status: 'Dev' })]);
+  assert.equal(store.getTicket('clickup:2').board, 'done', 'override survives a sync');
+  assert.throws(() => store.updateTicket('clickup:2', { localStatus: 'running' as never }), /Invalid dashboard status/);
+  const cleared = store.updateTicket('clickup:2', { localStatus: null });
+  assert.equal(cleared.localStatus, null);
+  assert.equal(cleared.board, 'in_progress');
+  store.updateTicket('clickup:2', { localStatus: 'review' });
+  store.clearLocalStatus('clickup:2');
+  assert.equal(store.getTicket('clickup:2').localStatus, null, 'a new run clears it');
+});

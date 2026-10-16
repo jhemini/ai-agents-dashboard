@@ -18,7 +18,7 @@ import { profileEnv } from '../paths';
 import { readProfile } from '../profiles';
 import { getProject } from '../projects';
 import { readRules } from '../rules';
-import { getTicket } from '../tickets/store';
+import { clearLocalStatus, getTicket } from '../tickets/store';
 import { tools } from '../tools';
 import { checkTool, type GuardContext } from './guards';
 import { agencyProse, roleDefinition, systemAppend, ticketPrompt } from './prompt';
@@ -112,6 +112,7 @@ export function startRun(ticketId: string, opts: { role?: string; message?: stri
     .get(ticketId, role) as { id: string } | undefined;
   if (existing) throw new HttpError(409, `A ${role} run is already active for ${ticket.key}`);
 
+  clearLocalStatus(ticketId);
   const run = createRun({ ticketId, agencyId: ticket.agencyId, projectId: ticket.projectId, role });
   queuedMessages.set(run.id, opts.message);
   processQueue();

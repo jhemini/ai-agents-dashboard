@@ -208,6 +208,12 @@ export interface ProjectSuggestion {
 
 export type TicketOrigin = 'clickup' | 'jira' | 'manual';
 export type StatusCategory = 'todo' | 'in_progress' | 'review' | 'done';
+
+/** Where a ticket sits on the dashboard board. "running" = an agent is working on it right now. */
+export type BoardColumn = 'todo' | 'running' | 'in_progress' | 'review' | 'done';
+
+/** Why it's in that column, in priority order: live agent run > your override > finished Dev run > ClickUp/Jira status. */
+export type BoardReason = 'agent_running' | 'override' | 'agent_done' | 'source';
 export type TicketPriority = 'urgent' | 'high' | 'normal' | 'low' | 'none';
 export type AttentionReason = 'no_project' | 'no_figma' | 'thin_brief' | 'waiting_on_you' | 'run_failed';
 
@@ -249,6 +255,10 @@ export interface Ticket {
   attention: AttentionReason[];
   /** Latest agent run on this ticket, if any. */
   run: RunSummary | null;
+  /** Your dashboard-only status; null = automatic. Never written to ClickUp/Jira. */
+  localStatus: StatusCategory | null;
+  board: BoardColumn;
+  boardReason: BoardReason;
   createdAt: string;
   updatedAt: string;
 }

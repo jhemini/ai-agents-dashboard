@@ -226,7 +226,11 @@ router.post('/tickets/:id/runs', async (req, _res, { id }) => {
 });
 
 router.get('/runs', (_req, _res, _params, url) =>
-  listRuns({ ticketId: url.searchParams.get('ticketId') ?? undefined, active: url.searchParams.get('active') === '1' })
+  listRuns({
+    ticketId: url.searchParams.get('ticketId') ?? undefined,
+    active: url.searchParams.get('active') === '1',
+    limit: Math.min(Number(url.searchParams.get('limit')) || 100, 500),
+  })
 );
 
 router.get('/runs/:id', (_req, _res, { id }) => ({ ...getRun(id), ticket: getTicket(getRun(id).ticketId), requests: listRequests(id) }));

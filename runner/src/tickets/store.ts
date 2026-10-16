@@ -1,4 +1,4 @@
-import type { AttentionReason, StatusCategory, Ticket, TicketOrigin, TicketPriority } from '../../../shared/runner';
+import type { AttentionReason, BoardColumn, BoardReason, StatusCategory, Ticket, TicketOrigin, TicketPriority } from '../../../shared/runner';
 import { getAgency } from '../agencies';
 import { db } from '../db';
 import { emit } from '../events';
@@ -34,6 +34,7 @@ interface TicketRow {
   role: string;
   brief: string;
   plan_review: number;
+  local_status: StatusCategory | null;
   created_at: string;
   updated_at: string;
   project_type: string | null;
@@ -49,6 +50,20 @@ function attention(r: TicketRow, figma: string[], run: ReturnType<LatestRuns['ge
   if ((r.role === 'dev' || r.role === 'qa') && r.project_type !== 'app' && figma.length === 0) reasons.push('no_figma');
   if (r.description.trim().length + r.brief.trim().length < 80) reasons.push('thin_brief');
   return reasons;
+}
+
+const ACTIVE_RUN = new Set(['queued', 'starting', 'running', 'waiting']);
+
+/** Live agent run > your override > finished Dev run > the ClickUp/Jira status. */
+export function boardPlacement(
+  sourceCategory: StatusCategory,
+  localStatus: StatusCategory | null,
+  run: { role: string; status: string } | undefined
+): { board: BoardColumn; boardReason: BoardReason } {
+  if (run && ACTIVE_RUN.has(run.status)) return { board: 'running', boardReason: 'agent_running' };
+  if (localStatus) return { board: localStatus, boardReason: 'override' };
+  if (run && run.status === 'completed' && run.role === 'dev') return { board: 'done', boardReason: 'agent_done' };
+  return { board: sourceCategory, boardReason: 'source' };
 }
 
 function toTicket(r: TicketRow, runs: LatestRuns): Ticket {
@@ -82,6 +97,8 @@ function toTicket(r: TicketRow, runs: LatestRuns): Ticket {
     planReview: Boolean(r.plan_review),
     attention: r.active ? attention(r, figmaLinks, run) : [],
     run: run ? { id: run.id, role: run.role, status: run.status, updatedAt: run.updated_at } : null,
+    localStatus: r.local_status,
+    ...boardPlacement(r.status_category, r.local_status, run),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -195,6 +212,8 @@ export interface TicketUpdate {
   role?: string;
   brief?: string;
   planReview?: boolean;
+  /** Dashboard-only status override; null clears it. */
+  localStatus?: StatusCategory | null;
   // Manual tickets only:
   title?: string;
   description?: string;
@@ -216,12 +235,13 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
   }
   if (input.statusCategory && !CATEGORIES.includes(input.statusCategory)) throw new HttpError(400, 'Invalid status');
   if (input.priority && !PRIORITY_VALUES.includes(input.priority)) throw new HttpError(400, 'Invalid priority');
+  if (input.localStatus && !CATEGORIES.includes(input.localStatus)) throw new HttpError(400, 'Invalid dashboard status');
 
   const projectChanged = input.projectId !== undefined;
   const manual = t.source === 'manual';
   const description = manual && input.description !== undefined ? input.description : t.description;
   db.prepare(
-    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?,
+    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?, local_status = ?,
        title = ?, description = ?, url = ?, status_category = ?, status = ?, priority = ?, figma_links = ?, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -230,6 +250,7 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
     input.role ?? t.role,
     input.brief ?? t.brief,
     (input.planReview ?? t.planReview) ? 1 : 0,
+    input.localStatus !== undefined ? input.localStatus : t.localStatus,
     manual && input.title?.trim() ? input.title.trim() : t.title,
     description,
     manual && input.url !== undefined ? input.url : t.url,
@@ -300,4 +321,9 @@ export function deleteTicket(id: string) {
   if (t.source !== 'manual') throw new HttpError(400, 'Only manual tickets can be deleted; synced ones disappear when they leave your queue');
   db.prepare('DELETE FROM tickets WHERE id = ?').run(id);
   emit('ticket.deleted', { id });
+}
+
+/** A new agent run supersedes your manual placement: the board goes back to following the agent. */
+export function clearLocalStatus(id: string) {
+  db.prepare('UPDATE tickets SET local_status = NULL WHERE id = ? AND local_status IS NOT NULL').run(id);
 }

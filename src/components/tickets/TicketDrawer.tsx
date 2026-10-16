@@ -22,6 +22,12 @@ import { Textarea } from '../ui/textarea';
 import { isActive, RunStatusBadge } from '../runs/runUi';
 import { CATEGORIES, PriorityIcon, SOURCE_LABEL } from './ticketUi';
 
+const AUTO_HINT: Record<Exclude<Ticket['boardReason'], 'override'>, string> = {
+  agent_running: 'agent is working on it',
+  agent_done: 'Dev agent finished',
+  source: 'follows ticket status',
+};
+
 function AgentSection({ ticket, role, dirty }: { ticket: Ticket; role: string; dirty: boolean }) {
   const router = useRouter();
   const [note, setNote] = useState('');
@@ -109,7 +115,7 @@ export function TicketDrawer({
   const [planReview, setPlanReview] = useState(ticket.planReview);
   const [title, setTitle] = useState(ticket.title);
   const [description, setDescription] = useState(ticket.description);
-  const [statusCategory, setStatusCategory] = useState<StatusCategory>(ticket.statusCategory);
+  const [localStatus, setLocalStatus] = useState<StatusCategory | ''>(ticket.localStatus ?? '');
   const [priority, setPriority] = useState<TicketPriority>(ticket.priority);
   const [url, setUrl] = useState(ticket.url);
   const [status, setStatus] = useState<string | null>(null);
@@ -126,10 +132,10 @@ export function TicketDrawer({
     role !== ticket.role ||
     brief !== ticket.brief ||
     planReview !== ticket.planReview ||
+    localStatus !== (ticket.localStatus ?? '') ||
     (manual &&
       (title !== ticket.title ||
         description !== ticket.description ||
-        statusCategory !== ticket.statusCategory ||
         priority !== ticket.priority ||
         url !== ticket.url));
 
@@ -142,7 +148,8 @@ export function TicketDrawer({
         role,
         brief,
         planReview,
-        ...(manual ? { title, description, statusCategory, priority, url } : {}),
+        ...(localStatus !== (ticket.localStatus ?? '') ? { localStatus: localStatus || null } : {}),
+        ...(manual ? { title, description, priority, url } : {}),
       });
       setStatus('Saved');
     } catch (err) {
@@ -199,20 +206,28 @@ export function TicketDrawer({
         )}
 
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-          <dt className="text-slate-500">Status</dt>
-          <dd>
-            {manual ? (
-              <Select value={statusCategory} onChange={(e) => setStatusCategory(e.target.value as StatusCategory)} className="py-1 w-40">
-                {CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
-            ) : (
-              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">{ticket.status}</span>
-            )}
+          <dt className="text-slate-500 pt-1.5">Dashboard</dt>
+          <dd className="space-y-1">
+            <Select value={localStatus} onChange={(e) => setLocalStatus(e.target.value as StatusCategory | '')} className="py-1 w-56">
+              <option value="">Automatic ({AUTO_HINT[ticket.boardReason === 'override' ? 'source' : ticket.boardReason]})</option>
+              {CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+            <p className="text-[11px] text-slate-400">
+              Only moves the ticket on this dashboard{manual ? '' : ` — ${SOURCE_LABEL[ticket.source]} isn't changed`}. A new agent run switches it back to automatic.
+            </p>
           </dd>
+          {!manual && (
+            <>
+              <dt className="text-slate-500">In {SOURCE_LABEL[ticket.source]}</dt>
+              <dd>
+                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">{ticket.status}</span>
+              </dd>
+            </>
+          )}
           <dt className="text-slate-500">Priority</dt>
           <dd className="flex items-center gap-1.5 capitalize">
             {manual ? (

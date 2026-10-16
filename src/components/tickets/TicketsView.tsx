@@ -14,11 +14,12 @@ import { Input } from '../ui/input';
 import { NewTicketModal } from './NewTicketModal';
 import { TicketCard } from './TicketCard';
 import { TicketDrawer } from './TicketDrawer';
-import { CATEGORIES, dueLabel, PRIORITY_RANK, PriorityIcon, relativeTime, RoleBadge } from './ticketUi';
+import { BOARD_COLUMNS, BOARD_LABEL, dueLabel, PRIORITY_RANK, PriorityIcon, relativeTime, RoleBadge } from './ticketUi';
 
 interface Filters {
   view: 'board' | 'list';
   agencies: string[];
+  board: string;
   status: string;
   role: string;
   projectId: string;
@@ -31,6 +32,7 @@ interface Filters {
 const DEFAULT_FILTERS: Filters = {
   view: 'board',
   agencies: [],
+  board: '',
   status: '',
   role: '',
   projectId: '',
@@ -124,7 +126,7 @@ export function TicketsView() {
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => setFilters((f) => ({ ...f, [key]: value }));
 
-  const { data: tickets } = useRunnerData<Ticket[]>(`/tickets${filters.showInactive ? '?inactive=1' : ''}`, ['ticket', 'project.']);
+  const { data: tickets } = useRunnerData<Ticket[]>(`/tickets${filters.showInactive ? '?inactive=1' : ''}`, ['ticket', 'project.', 'run.status', 'run.request']);
   const { data: agencies } = useRunnerData<AgencyWithProfile[]>('/agencies', ['agency.']);
   const { data: projects } = useRunnerData<Project[]>('/projects', ['project.']);
   const { data: syncStates } = useRunnerData<TicketSyncState[]>('/tickets/sync', ['tickets.', 'agency.']);
@@ -140,6 +142,7 @@ export function TicketsView() {
   const q = filters.search.trim().toLowerCase();
   const visible = all
     .filter((t) => !filters.agencies.length || filters.agencies.includes(t.agencyId))
+    .filter((t) => !filters.board || t.board === filters.board)
     .filter((t) => !filters.status || t.status === filters.status)
     .filter((t) => !filters.role || t.role === filters.role)
     .filter((t) => !filters.projectId || (filters.projectId === '__none__' ? !t.projectId : t.projectId === filters.projectId))
@@ -184,8 +187,16 @@ export function TicketsView() {
             <AgencyDot color={a.color} className="w-2 h-2" /> {a.name}
           </button>
         ))}
+        <Select value={filters.board} onChange={(e) => set('board', e.target.value)} className="w-auto py-1.5 text-xs">
+          <option value="">All on dashboard</option>
+          {BOARD_COLUMNS.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label} ({all.filter((t) => t.board === c.id).length})
+            </option>
+          ))}
+        </Select>
         <Select value={filters.status} onChange={(e) => set('status', e.target.value)} className="w-auto py-1.5 text-xs">
-          <option value="">All statuses</option>
+          <option value="">All ticket statuses</option>
           {statuses.map((s) => (
             <option key={s} value={s}>
               {s}
@@ -256,11 +267,11 @@ export function TicketsView() {
             , or create a manual ticket.
           </div>
         ) : filters.view === 'board' ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {CATEGORIES.map((c) => {
-              const items = visible.filter((t) => t.statusCategory === c.id);
+          <div className="grid gap-4 md:grid-cols-3 2xl:grid-cols-5">
+            {BOARD_COLUMNS.map((c) => {
+              const items = visible.filter((t) => t.board === c.id);
               return (
-                <section key={c.id} className="bg-slate-100/70 rounded-xl p-3 min-h-40">
+                <section key={c.id} className={cn('rounded-xl p-3 min-h-40', c.id === 'running' ? 'bg-blue-50 ring-1 ring-blue-100' : 'bg-slate-100/70')}>
                   <h3 className="flex items-center justify-between px-1 pb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {c.label} <span className="text-slate-400">{items.length}</span>
                   </h3>
@@ -286,7 +297,8 @@ export function TicketsView() {
               <thead>
                 <tr className="text-left text-xs text-slate-500 border-b border-slate-100">
                   <th className="px-4 py-2.5 font-medium">Ticket</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium">Dashboard</th>
+                  <th className="px-4 py-2.5 font-medium">Ticket status</th>
                   <th className="px-4 py-2.5 font-medium">Role</th>
                   <th className="px-4 py-2.5 font-medium">Project</th>
                   <th className="px-4 py-2.5 font-medium">Due</th>
@@ -311,6 +323,12 @@ export function TicketsView() {
                           <span className="text-slate-900 truncate max-w-md">{t.title}</span>
                           {t.attention.length > 0 && <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
                         </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-xs whitespace-nowrap">
+                        <span className={cn('font-medium', t.board === 'running' ? 'text-blue-700' : t.board === 'done' ? 'text-green-700' : 'text-slate-700')}>
+                          {BOARD_LABEL[t.board]}
+                        </span>
+                        {t.boardReason === 'override' && <span className="ml-1 text-slate-400">(set by you)</span>}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-slate-600 whitespace-nowrap">{t.status}</td>
                       <td className="px-4 py-2.5">

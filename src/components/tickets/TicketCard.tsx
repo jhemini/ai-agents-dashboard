@@ -41,7 +41,9 @@ export function TicketCard({
       </div>
       <p className="text-sm font-medium text-slate-900 leading-snug line-clamp-3">{ticket.title}</p>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500">
-        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{ticket.status}</span>
+        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600" title="Status in ClickUp/Jira">{ticket.status}</span>
+        {ticket.boardReason === 'override' && <span className="text-slate-400" title="You moved this on the dashboard">moved by you</span>}
+        {ticket.boardReason === 'agent_done' && <span className="text-green-700" title="The Dev agent finished this locally">done locally</span>}
         {project && (
           <span className="flex items-center gap-1 truncate max-w-[10rem]">
             <FolderGit2 className="w-3 h-3 shrink-0" /> {project.name}

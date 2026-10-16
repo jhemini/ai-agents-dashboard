@@ -165,6 +165,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX run_segments_run ON run_segments(run_id);
   `,
+  `
+  -- Your dashboard-only status override (todo | in_progress | review | done). Never sent to ClickUp/Jira.
+  ALTER TABLE tickets ADD COLUMN local_status TEXT;
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

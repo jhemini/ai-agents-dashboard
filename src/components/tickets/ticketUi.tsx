@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronsUp, Minus } from 'lucide-react';
-import type { StatusCategory, Ticket, TicketPriority } from '../../../shared/runner';
+import type { BoardColumn, StatusCategory, Ticket, TicketPriority } from '../../../shared/runner';
 
 export const CATEGORIES: { id: StatusCategory; label: string }[] = [
   { id: 'todo', label: 'To do' },
@@ -7,6 +7,17 @@ export const CATEGORIES: { id: StatusCategory; label: string }[] = [
   { id: 'review', label: 'Review' },
   { id: 'done', label: 'Done' },
 ];
+
+/** Dashboard board columns. "Running" holds tickets an agent is working on right now. */
+export const BOARD_COLUMNS: { id: BoardColumn; label: string }[] = [
+  { id: 'todo', label: 'To do' },
+  { id: 'running', label: 'Running' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'review', label: 'Review' },
+  { id: 'done', label: 'Done' },
+];
+
+export const BOARD_LABEL = Object.fromEntries(BOARD_COLUMNS.map((c) => [c.id, c.label])) as Record<BoardColumn, string>;
 
 export const PRIORITY_RANK: Record<TicketPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3, none: 4 };
 
