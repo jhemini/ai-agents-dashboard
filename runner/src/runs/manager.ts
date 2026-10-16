@@ -199,7 +199,13 @@ async function launch(runId: string) {
       throw new Error(`The ${agency.name} Claude profile isn't logged in. Run: CLAUDE_CONFIG_DIR=${agency.profileDir} claude, then /login.`);
     }
     if (def.canEdit) {
-      const gitProblem = await gitConfigProblem();
+      let gitProblem = await gitConfigProblem();
+      if (gitProblem) {
+        // GitKraken may have just rewritten ~/.gitconfig; the gitconfig guard fixes it within ~10s.
+        log(runId, { kind: 'info', text: 'Git config is temporarily invalid — waiting a few seconds for it to be fixed…' });
+        await new Promise((r) => setTimeout(r, 12_000));
+        gitProblem = await gitConfigProblem();
+      }
       if (gitProblem) throw new Error(gitProblem);
     }
 

@@ -55,4 +55,13 @@ export function detectTools() {
 export const toolsReady = () => detection ?? detectTools();
 
 export const tools = () => cached;
-export const gitProblem = () => gitIssue;
+
+let gitCheckedAt = 0;
+/** Last known git config problem; re-checked in the background at most every 30s (GitKraken can rewrite the file anytime). */
+export const gitProblem = () => {
+  if (Date.now() - gitCheckedAt > 30_000) {
+    gitCheckedAt = Date.now();
+    void gitConfigProblem().then((p) => (gitIssue = p));
+  }
+  return gitIssue;
+};
