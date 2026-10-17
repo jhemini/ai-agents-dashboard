@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MainFolderState } from '../../../shared/runner';
-import { baseRef, branchName, fetchOrigin, findTicketBranches, git, tryGit } from './worktree';
+import { baseRef, branchName, fetchOrigin, findTicketBranches, git, tryGit, WORKTREES_DIR } from './worktree';
 
 /**
  * Main-folder mode: the agent works directly in your repo folder instead of a separate worktree.
@@ -93,6 +93,7 @@ export async function prepareMainFolder(opts: {
     // 2. Switch to the ticket's branch: an existing one with the key, or a new one from the fetched base.
     const fetchError = await fetchOrigin(repo);
     const { local, remote } = await findTicketBranches(repo, opts.ticketKey);
+    if (local.length) await releaseFromDashboardWorktree(repo, local[0]);
     let origin: PreparedMainFolder['origin'];
     if (currentBranch && (local.includes(currentBranch) || remote.includes(currentBranch))) {
       state.branch = currentBranch;
@@ -128,6 +129,32 @@ export async function prepareMainFolder(opts: {
       if (ref) await tryGit(repo, ['stash', 'pop', ref]);
     }
     throw new Error(`Couldn't switch your folder to the ticket branch: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Git won't check out a branch that another worktree has. If a dashboard worktree (from before this project
+ * switched to main-folder mode) holds the ticket branch, remove it — but only when it has nothing uncommitted.
+ */
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+async function releaseFromDashboardWorktree(repo: string, branch: string) {
+  const list = (await tryGit(repo, ['worktree', 'list', '--porcelain'])) ?? '';
+  for (const block of list.split('\n\n')) {
+    const path = /^worktree (.+)$/m.exec(block)?.[1];
+    const holds = new RegExp(`^branch refs/heads/${branch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm').test(block);
+    if (!path || !holds || real(path) === real(repo) || !real(path).startsWith(real(WORKTREES_DIR))) continue;
+    const dirty = await tryGit(path, ['status', '--porcelain']);
+    if (dirty) {
+      throw new Error(`${branch} is checked out in an older dashboard worktree with uncommitted changes (${path}). Commit or discard them there first.`);
+    }
+    await git(repo, ['worktree', 'remove', path]);
   }
 }
 

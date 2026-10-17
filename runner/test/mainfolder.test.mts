@@ -89,3 +89,18 @@ test('a clean folder needs no stash, and a merge in progress blocks the run', as
   writeFileSync(join(repo, '.git', 'MERGE_HEAD'), 'abc\n');
   await assert.rejects(prepareMainFolder({ ...base, runId: 'run4', ticketKey: 'PJ-5628' }), /middle of a merge/);
 });
+
+test('switching to main-folder mode releases the ticket branch from an older (clean) dashboard worktree', async () => {
+  execFileSync('rm', ['-f', join(repo, '.git', 'MERGE_HEAD')]); // left by the previous test
+  const { prepareWorktree } = await import('../src/runs/worktree');
+  const wt = await prepareWorktree({ ...base, projectId: 'cg', ticketKey: 'PJ-9000', ticketTitle: 'Old worktree run' });
+  // A dirty old worktree blocks, with a clear message…
+  writeFileSync(join(wt.path, 'wip.txt'), 'x');
+  await assert.rejects(prepareMainFolder({ ...base, runId: 'run5', ticketKey: 'PJ-9000' }), /older dashboard worktree with uncommitted changes/);
+  // …a clean one is removed and the branch is checked out in your folder.
+  execFileSync('rm', [join(wt.path, 'wip.txt')]);
+  const prepared = await prepareMainFolder({ ...base, runId: 'run6', ticketKey: 'PJ-9000' });
+  assert.equal(sh(repo, 'branch', '--show-current'), wt.branch);
+  assert.equal(existsSync(wt.path), false);
+  await restoreMainFolder(prepared.state, 'PJ-9000');
+});
