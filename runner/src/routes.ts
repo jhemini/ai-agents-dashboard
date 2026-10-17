@@ -1,4 +1,5 @@
-import type { IdentityRule, IntegrationKind, RunnerHealth } from '../../shared/runner';
+import type { IdentityRule, IntegrationKind, RunMode, RunnerHealth } from '../../shared/runner';
+import { defaultRunMode, setDefaultRunMode } from './modes';
 import { identityRules, resolveIdentity, setIdentityRules } from './identity';
 import {
   type AgencyInput,
@@ -43,7 +44,7 @@ import {
   updateTicket,
 } from './tickets/store';
 import { syncAgency, syncAll, syncStates } from './tickets/sync';
-import { respondToRequest, restoreFolder, resumeRun, sendMessage, startRun, stopRun } from './runs/manager';
+import { respondToRequest, restoreFolder, resumeRun, sendMessage, setRunMode, startRun, stopRun } from './runs/manager';
 import { getRun, listRequests, listRuns, updateRun } from './runs/store';
 import { worktreeDiff } from './runs/worktree';
 import { gitProblem, tools } from './tools';
@@ -95,6 +96,17 @@ router.delete('/secrets/:name', async (_req, _res, { name }) => {
   await deleteSecret(name);
   emit('secret.deleted', { name });
   return { ok: true };
+});
+
+// --- Agent mode default ------------------------------------------------------
+
+router.get('/settings/run-mode', () => ({ mode: defaultRunMode() }));
+
+router.put('/settings/run-mode', async (req) => {
+  const { mode } = await readJson<{ mode?: string }>(req);
+  const saved = setDefaultRunMode(mode);
+  emit('ticket.saved', { defaultRunMode: saved }); // tickets on "global default" show the new effective mode
+  return { mode: saved };
 });
 
 // --- Commit identity rules ---------------------------------------------------
@@ -233,8 +245,13 @@ router.delete('/tickets/:id', (_req, _res, { id }) => {
 // --- Runs --------------------------------------------------------------------
 
 router.post('/tickets/:id/runs', async (req, _res, { id }) => {
-  const body = await readJson<{ role?: string; message?: string }>(req);
+  const body = await readJson<{ role?: string; message?: string; mode?: RunMode }>(req);
   return startRun(id, body);
+});
+
+router.post('/runs/:id/mode', async (req, _res, { id }) => {
+  const { mode } = await readJson<{ mode?: string }>(req);
+  return setRunMode(id, mode);
 });
 
 router.get('/runs', (_req, _res, _params, url) =>

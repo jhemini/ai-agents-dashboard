@@ -17,6 +17,7 @@ interface Question {
 
 function inputSummary(request: RunRequest) {
   const input = request.input;
+  if (request.toolName === 'ExitPlanMode') return typeof input.plan === 'string' ? input.plan : 'The plan is in the activity log above.';
   if (typeof input.command === 'string') return input.command;
   if (typeof input.file_path === 'string') return input.file_path;
   return JSON.stringify(input, null, 2);
@@ -109,7 +110,7 @@ export function RequestCard({ request, onDone }: { request: RunRequest; onDone: 
     <section className="rounded-xl border-2 border-amber-300 bg-amber-50/60 p-4 space-y-3">
       <p className="flex items-center gap-2 text-sm font-semibold text-amber-900">
         {request.kind === 'question' ? <HelpCircle className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4" />}
-        {request.kind === 'question' ? 'The agent has a question' : 'Approval needed'}
+        {request.kind === 'question' ? 'The agent has a question' : request.toolName === 'ExitPlanMode' ? 'Plan ready for review' : 'Approval needed'}
       </p>
       {request.kind === 'question' ? (
         <QuestionForm request={request} onDone={onDone} />
@@ -117,17 +118,17 @@ export function RequestCard({ request, onDone }: { request: RunRequest; onDone: 
         <>
           <p className="text-sm text-slate-700">{request.reason}</p>
           <pre className="bg-slate-900 text-slate-100 text-xs rounded-lg p-3 overflow-x-auto whitespace-pre-wrap break-all">
-            <span className="text-slate-400">{request.toolName}: </span>
+            {request.toolName !== 'ExitPlanMode' && <span className="text-slate-400">{request.toolName}: </span>}
             {inputSummary(request)}
           </pre>
           <Input placeholder="Optional note for the agent (e.g. why you denied it)" value={note} onChange={(e) => setNote(e.target.value)} />
           {error && <p className="text-xs text-red-600">{error}</p>}
           <div className="flex gap-2">
             <Button variant="primary" onClick={() => decide('approve')} disabled={busy}>
-              Approve
+              {request.toolName === 'ExitPlanMode' ? 'Approve plan & start' : 'Approve'}
             </Button>
             <Button onClick={() => decide('deny')} disabled={busy}>
-              Deny
+              {request.toolName === 'ExitPlanMode' ? 'Ask for changes' : 'Deny'}
             </Button>
           </div>
         </>

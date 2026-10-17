@@ -1,5 +1,5 @@
 import { AlertTriangle, CalendarDays, Frame, FolderGit2 } from 'lucide-react';
-import { ATTENTION_LABELS, type Agency, type Project, type Ticket } from '../../../shared/runner';
+import { ATTENTION_LABELS, RUN_MODE_LABEL, type Agency, type Project, type Ticket } from '../../../shared/runner';
 import { cn } from '@/lib/utils';
 import { AgencyDot } from '../agencies/AgencyList';
 import { RunStatusBadge } from '../runs/runUi';
@@ -35,7 +35,12 @@ export function TicketCard({
         {agency && <AgencyDot color={agency.color} className="w-2 h-2" />}
         <span className="font-mono">{ticket.key}</span>
         <PriorityIcon priority={ticket.priority} />
-        <span className="ml-auto">
+        <span className="ml-auto flex items-center gap-1">
+          {ticket.effectiveMode !== 'auto' && ticket.role === 'dev' && (
+            <span className="px-1 py-0.5 rounded bg-slate-100 text-[10px] text-slate-600" title={`Agent mode${ticket.modeSource === 'global' ? ' (global default)' : ''}`}>
+              {RUN_MODE_LABEL[ticket.effectiveMode]}
+            </span>
+          )}
           <RoleBadge role={ticket.role} />
         </span>
       </div>

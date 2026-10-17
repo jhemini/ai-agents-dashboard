@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   query,
@@ -8,7 +9,9 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { MainFolderState, QaReport, Run, RunLogPayload } from '../../../shared/runner';
+import { RUN_MODE_LABEL, type MainFolderState, type QaReport, type Run, type RunLogPayload, type RunMode } from '../../../shared/runner';
+import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import { isRunMode } from '../modes';
 import { getAgency } from '../agencies';
 import { identityEnv, resolveIdentity } from '../identity';
 import { DATA_DIR, VERSION } from '../config';
@@ -21,7 +24,7 @@ import { getProject } from '../projects';
 import { qaSettings, readRules } from '../rules';
 import { bumpQaRounds, clearLocalStatus, getTicket } from '../tickets/store';
 import { tools, toolsReady } from '../tools';
-import { checkTool, type GuardContext } from './guards';
+import { checkTool, modeDecision, type GuardContext } from './guards';
 import { agencyProse, roleDefinition, systemAppend, ticketPrompt } from './prompt';
 import { createRequest, createRun, getRequest, getRun, resolveRequest, updateRun } from './store';
 import { toLogEntries } from './transcript';
@@ -71,7 +74,19 @@ interface ActiveRun {
   abort: AbortController;
   pending: Map<string, (result: PermissionResult) => void>;
   stopped: boolean;
+  /** Current agent mode; can change while the run is live. */
+  mode: RunMode;
 }
+
+/** Claude Code permission mode behind each dashboard mode (the rest is decided in canUseTool). */
+const SDK_MODE: Record<RunMode, PermissionMode> = {
+  auto: 'default',
+  accept_edits: 'acceptEdits',
+  manual: 'default',
+  plan: 'plan',
+  chat: 'default',
+};
+
 
 const active = new Map<string, ActiveRun>();
 /** Message to open a queued run with: the developer's note for a fresh run, or the follow-up for a resumed one. */
@@ -143,9 +158,12 @@ export async function restorePendingFolders() {
   }
 }
 
-export function startRun(ticketId: string, opts: { role?: string; message?: string } = {}): Run {
+export function startRun(ticketId: string, opts: { role?: string; message?: string; mode?: RunMode } = {}): Run {
   const ticket = getTicket(ticketId);
   const role = opts.role || ticket.role || 'dev';
+  if (opts.mode !== undefined && !isRunMode(opts.mode)) throw new HttpError(400, 'Unknown agent mode');
+  // Review roles are read-only anyway; the mode only matters for roles that edit.
+  const mode: RunMode = roleDefinition(role).canEdit ? (opts.mode ?? ticket.effectiveMode) : 'auto';
   if (roleDefinition(role).canEdit && !ticket.projectId) {
     throw new HttpError(400, 'Link this ticket to a project first — the developer needs a repo to work in.');
   }
@@ -155,15 +173,15 @@ export function startRun(ticketId: string, opts: { role?: string; message?: stri
   if (existing) throw new HttpError(409, `A ${role} run is already active for ${ticket.key}`);
 
   clearLocalStatus(ticketId);
-  const run = createRun({ ticketId, agencyId: ticket.agencyId, projectId: ticket.projectId, role });
+  const run = createRun({ ticketId, agencyId: ticket.agencyId, projectId: ticket.projectId, role, mode });
   queuedMessages.set(run.id, opts.message);
   processQueue();
   return getRun(run.id);
 }
 
-/** Auto-answers "shall I proceed with the plan?" when the ticket doesn't ask for plan review. */
-function autoAnswer(input: Record<string, unknown>, planReview: boolean): Record<string, string> | null {
-  if (planReview) return null;
+/** Auto-answers "shall I proceed with the plan?" in Auto / Accept-edits mode. */
+function autoAnswer(input: Record<string, unknown>, mode: RunMode): Record<string, string> | null {
+  if (mode !== 'auto' && mode !== 'accept_edits') return null;
   const questions = (input.questions ?? []) as { question: string; options: { label: string }[] }[];
   if (!questions.length) return null;
   const answers: Record<string, string> = {};
@@ -178,7 +196,15 @@ function autoAnswer(input: Record<string, unknown>, planReview: boolean): Record
 
 async function launch(runId: string) {
   if (active.has(runId) || shuttingDown) return;
-  const entry: ActiveRun = { runId, query: null, input: new InputQueue(), abort: new AbortController(), pending: new Map(), stopped: false };
+  const entry: ActiveRun = {
+    runId,
+    query: null,
+    input: new InputQueue(),
+    abort: new AbortController(),
+    pending: new Map(),
+    stopped: false,
+    mode: 'auto',
+  };
   active.set(runId, entry);
   const stderrTail: string[] = [];
   let mainFolder: MainFolderState | null = null;
@@ -191,6 +217,7 @@ async function launch(runId: string) {
     const agency = getAgency(run.agencyId);
     const def = roleDefinition(run.role);
     const rulesState = readRules(agency.profileDir);
+    entry.mode = def.canEdit ? (run.mode ?? 'auto') : 'auto';
 
     // --- Preflight ---------------------------------------------------------------------
     await toolsReady();
@@ -286,7 +313,17 @@ async function launch(runId: string) {
       mkdirSync(cwd, { recursive: true });
     }
 
-    const guardCtx: GuardContext = { branch, baseBranch, worktree: cwd, canEdit: def.canEdit && Boolean(project), mainFolder: Boolean(mainFolder) };
+    const plansDir = join(agency.profileDir, 'plans');
+    const guardCtx: GuardContext = {
+      branch,
+      baseBranch,
+      worktree: cwd,
+      canEdit: def.canEdit && Boolean(project),
+      mainFolder: Boolean(mainFolder),
+      // Plan mode writes its plan into the profile's plans/ folder.
+      extraWritePaths: [plansDir],
+    };
+    let planFile: string | null = null;
 
     // --- Permissions -------------------------------------------------------------------
     const ask = (kind: 'approval' | 'question', toolName: string, input: Record<string, unknown>, reason: string, signal: AbortSignal) =>
@@ -302,33 +339,55 @@ async function launch(runId: string) {
         });
       });
 
-    const canUseTool: CanUseTool = async (toolName, input, { signal, title, decisionReason, blockedPath }) => {
+    const canUseTool: CanUseTool = async (toolName, input, { signal, title, displayName, decisionReason, blockedPath }) => {
       if (toolName === 'AskUserQuestion') {
-        const auto = autoAnswer(input, ticket.planReview);
+        const auto = autoAnswer(input, entry.mode);
         if (auto) {
-          const request = createRequest(runId, 'question', toolName, input, 'Auto-answered (plan review is off for this ticket)');
+          const request = createRequest(runId, 'question', toolName, input, `Auto-answered (${RUN_MODE_LABEL[entry.mode]} mode)`);
           resolveRequest(request.id, 'auto', { answers: auto });
           log(runId, { kind: 'guard', text: `Auto-answered: ${Object.values(auto).join(', ')}` });
           return { behavior: 'allow', updatedInput: { ...input, answers: auto } };
         }
         return ask('question', toolName, input, 'The agent has a question', signal);
       }
+      if (toolName === 'ExitPlanMode') {
+        // Show the plan itself on the card: from the tool input, or the plan file Claude Code just wrote.
+        let plan = typeof input.plan === 'string' ? input.plan : null;
+        if (!plan && planFile) plan = await readFile(planFile, 'utf8').catch(() => null);
+        return ask('approval', toolName, plan ? { ...input, plan } : input, 'Plan ready — approve it to start coding (the run continues in Auto)', signal);
+      }
       const verdict = checkTool(toolName, input, guardCtx);
       if (verdict.decision === 'deny') return { behavior: 'deny', message: verdict.reason };
+      const byMode = modeDecision(entry.mode, toolName);
+      if (byMode === 'deny') {
+        return { behavior: 'deny', message: "Chat mode: discuss and answer only. Don't change files — describe the change instead." };
+      }
       if (verdict.decision === 'approval' || blockedPath) {
         const reason = verdict.decision === 'approval' ? verdict.reason : title || decisionReason || `Access ${blockedPath}`;
         return ask('approval', toolName, input, reason, signal);
       }
+      if (byMode === 'ask') return ask('approval', toolName, input, `${RUN_MODE_LABEL[entry.mode]} mode: ${title || displayName || toolName}`, signal);
       return { behavior: 'allow', updatedInput: input };
     };
 
     // Runs before Claude Code's own permission rules, so a profile's "allow git push" setting can't skip approval.
     const guardHook: HookCallback = async (hookInput) => {
       if (hookInput.hook_event_name !== 'PreToolUse') return {};
+      const filePath = String((hookInput.tool_input as { file_path?: string } | undefined)?.file_path ?? '');
+      if ((hookInput.tool_name === 'Write' || hookInput.tool_name === 'Edit') && filePath.startsWith(`${plansDir}/`)) planFile = filePath;
       const verdict = checkTool(hookInput.tool_name, (hookInput.tool_input ?? {}) as Record<string, unknown>, guardCtx);
       if (verdict.decision === 'deny') {
         log(runId, { kind: 'guard', text: `Blocked ${hookInput.tool_name}: ${verdict.reason}` });
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: verdict.reason } };
+      }
+      // The agent mode's own rules — also enforced here so profile allow-rules can't skip an approval card.
+      const byMode = modeDecision(entry.mode, hookInput.tool_name);
+      if (byMode === 'deny') {
+        const reason = "Chat mode: discuss and answer only. Don't change files — describe the change instead.";
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
+      }
+      if (byMode === 'ask') {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `${RUN_MODE_LABEL[entry.mode]} mode` } };
       }
       if (verdict.decision === 'approval') {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: verdict.reason } };
@@ -346,7 +405,7 @@ async function launch(runId: string) {
         : undefined;
     const prompt = run.sessionId
       ? message ?? 'Continue where you left off.'
-      : [ticketPrompt({ ticket, project, planReview: ticket.planReview, qa: qaContext }), message ? `\n\n## Note from the developer\n${message}` : ''].join('');
+      : [ticketPrompt({ ticket, project, planReview: false, qa: qaContext }), message ? `\n\n## Note from the developer\n${message}` : ''].join('');
     entry.input.push(prompt);
 
     const q = query({
@@ -372,9 +431,10 @@ async function launch(runId: string) {
             worktree: cwd,
             mainFolder: mainFolder ? { keepFiles: mainFolder.keepFiles } : undefined,
             qa: qaWorkspace ? { branch: qaWorkspace.branch, sha: qaWorkspace.sha, linked: qaWorkspace.linked } : undefined,
+            mode: entry.mode,
           }),
         },
-        permissionMode: 'default',
+        permissionMode: SDK_MODE[entry.mode],
         canUseTool,
         hooks: { PreToolUse: [{ hooks: [guardHook] }] },
         abortController: entry.abort,
@@ -387,6 +447,7 @@ async function launch(runId: string) {
     });
     entry.query = q;
     updateRun(runId, { status: 'running' });
+    if (def.canEdit) log(runId, { kind: 'info', text: `Mode: ${RUN_MODE_LABEL[entry.mode]}` });
     if (identity && def.canEdit) {
       const why = identity.source === 'project' ? 'project setting' : identity.source === 'folder' ? `folder rule ${identity.folder}` : `${agency.name} identity`;
       log(runId, { kind: 'info', text: `Commits as ${identity.name} <${identity.email}> (${why})` });
@@ -557,10 +618,18 @@ export function respondToRequest(requestId: string, body: { decision?: 'approve'
     resolveRequest(requestId, 'approved', { note: body.note });
     log(request.runId, { kind: 'guard', text: `Approved: ${request.reason}` });
     resolve({ behavior: 'allow', updatedInput: request.input });
+    // An approved plan leaves plan mode: carry on implementing in Auto.
+    if (request.toolName === 'ExitPlanMode') void setRunMode(request.runId, 'auto').catch(() => {});
   } else {
     resolveRequest(requestId, 'denied', { note: body.note });
     log(request.runId, { kind: 'guard', text: `Denied: ${request.reason}${body.note ? ` — ${body.note}` : ''}` });
-    resolve({ behavior: 'deny', message: `The developer declined this.${body.note ? ` Their note: ${body.note}` : ''} Continue without it.` });
+    resolve({
+      behavior: 'deny',
+      message:
+        request.toolName === 'ExitPlanMode'
+          ? `The developer wants changes to the plan before you start.${body.note ? ` Their note: ${body.note}` : ''} Revise the plan and present it again.`
+          : `The developer declined this.${body.note ? ` Their note: ${body.note}` : ''} Continue without it.`,
+    });
   }
   if (!entry.pending.size) updateRun(request.runId, { status: 'running' });
   return getRequest(requestId);
@@ -622,4 +691,18 @@ export function abortAll() {
       // database may already be closing
     }
   }
+}
+
+/** Changes a run's agent mode — applied immediately when the run is live, otherwise from its next launch. */
+export async function setRunMode(runId: string, mode: unknown): Promise<Run> {
+  if (!isRunMode(mode)) throw new HttpError(400, 'Unknown agent mode');
+  const run = getRun(runId);
+  if (!roleDefinition(run.role).canEdit && mode !== 'auto') throw new HttpError(400, 'Review roles are read-only and always run in Auto');
+  const entry = active.get(runId);
+  if (entry) {
+    entry.mode = mode;
+    await entry.query?.setPermissionMode(SDK_MODE[mode]).catch(() => {});
+  }
+  log(runId, { kind: 'info', text: `Mode switched to ${RUN_MODE_LABEL[mode]}` });
+  return updateRun(runId, { mode });
 }

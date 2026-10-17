@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { MainFolderState, QaReport, QaVerdict, Run, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
+import type { MainFolderState, QaReport, QaVerdict, Run, RunMode, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
 import { db } from '../db';
 import { emit } from '../events';
 import { HttpError } from '../http';
@@ -26,6 +26,7 @@ interface RunRow {
   verdict: QaVerdict | null;
   qa_report: string | null;
   head_sha: string | null;
+  mode: RunMode | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -81,6 +82,7 @@ function toRun(r: RunRow): Run {
     verdict: r.verdict,
     qaReport: r.qa_report ? (JSON.parse(r.qa_report) as QaReport) : null,
     headSha: r.head_sha,
+    mode: r.mode,
     createdAt: r.created_at,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -112,13 +114,13 @@ export function listRuns(filter: { ticketId?: string; active?: boolean; limit?: 
   return rows.map((r) => ({ ...toRun(r), ticket: { key: r.t_key, title: r.t_title, url: r.t_url } }));
 }
 
-export function createRun(opts: { ticketId: string; agencyId: string; projectId: string | null; role: string }): Run {
+export function createRun(opts: { ticketId: string; agencyId: string; projectId: string | null; role: string; mode: RunMode }): Run {
   const id = randomUUID();
   const now = new Date().toISOString();
   db.prepare(
-    `INSERT INTO runs (id, ticket_id, agency_id, project_id, role, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`
-  ).run(id, opts.ticketId, opts.agencyId, opts.projectId, opts.role, now, now);
+    `INSERT INTO runs (id, ticket_id, agency_id, project_id, role, mode, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)`
+  ).run(id, opts.ticketId, opts.agencyId, opts.projectId, opts.role, opts.mode, now, now);
   db.prepare("INSERT INTO run_segments (run_id, phase, started_at) VALUES (?, 'queued', ?)").run(id, now);
   emit('run.status', { status: 'queued', ticketId: opts.ticketId }, id);
   return getRun(id);
@@ -141,6 +143,7 @@ type RunPatch = Partial<{
   verdict: QaVerdict | null;
   qaReport: QaReport | null;
   headSha: string | null;
+  mode: RunMode | null;
 }>;
 
 const COLUMNS: Record<keyof RunPatch, string> = {
@@ -160,6 +163,7 @@ const COLUMNS: Record<keyof RunPatch, string> = {
   verdict: 'verdict',
   qaReport: 'qa_report',
   headSha: 'head_sha',
+  mode: 'mode',
 };
 
 const ACTIVE = new Set<RunStatus>(['queued', 'starting', 'running', 'waiting']);

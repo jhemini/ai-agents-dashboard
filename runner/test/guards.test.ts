@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkBash, checkMcp, checkTool, splitCommands, type GuardContext } from '../src/runs/guards';
+import { checkBash, checkMcp, checkTool, modeDecision, splitCommands, type GuardContext } from '../src/runs/guards';
 
 const ctx: GuardContext = { branch: 'feature/DEV-1-hero', baseBranch: 'main', worktree: '/wt/proj/DEV-1', canEdit: true };
 const verdict = (cmd: string, c = ctx) => checkBash(cmd, c).decision;
@@ -105,4 +105,28 @@ test("agents can't override the commit identity", () => {
   assert.equal(verdict('git -c user.email=x@y.z commit -m "PJ-1: x"'), 'deny');
   assert.equal(verdict('git config user.email'), 'allow', 'reading it is fine');
   assert.equal(verdict('git config core.autocrlf false'), 'allow');
+});
+
+test('agent modes on top of the guardrails', () => {
+  const t = (mode: string, tool: string) => modeDecision(mode, tool);
+  for (const tool of ['Edit', 'Bash', 'mcp__claude_ai_ClickUp__clickup_get_task']) assert.equal(t('auto', tool), 'allow');
+  assert.equal(t('accept_edits', 'Edit'), 'allow');
+  assert.equal(t('accept_edits', 'Write'), 'allow');
+  assert.equal(t('accept_edits', 'Bash'), 'ask');
+  assert.equal(t('manual', 'Edit'), 'ask');
+  assert.equal(t('manual', 'Bash'), 'ask');
+  assert.equal(t('manual', 'mcp__claude_ai_Figma__get_design_context'), 'ask');
+  assert.equal(t('manual', 'Read'), 'allow', 'reading never asks');
+  assert.equal(t('chat', 'Edit'), 'deny');
+  assert.equal(t('chat', 'Bash'), 'ask');
+  assert.equal(t('chat', 'Grep'), 'allow');
+  assert.equal(t('plan', 'Edit'), 'allow', 'Claude Code itself blocks edits in plan mode');
+  assert.equal(t('plan', 'ExitPlanMode'), 'allow');
+});
+
+test("Plan mode can write its plan file into the profile's plans folder", () => {
+  const withPlans = { ...ctx, extraWritePaths: ['/Users/jhem/.claude-superco/plans'] };
+  assert.equal(checkTool('Write', { file_path: '/Users/jhem/.claude-superco/plans/ticket-x.md' }, withPlans).decision, 'allow');
+  assert.equal(checkTool('Write', { file_path: '/Users/jhem/.claude-superco/settings.json' }, withPlans).decision, 'approval');
+  assert.equal(checkTool('Write', { file_path: '/Users/jhem/.claude-superco/plans-evil/x' }, withPlans).decision, 'approval');
 });

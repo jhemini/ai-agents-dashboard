@@ -6,13 +6,16 @@ import { useRouter } from 'next/navigation';
 import { AlertTriangle, ExternalLink, Frame, Play, Trash2, X } from 'lucide-react';
 import {
   ATTENTION_LABELS,
+  RUN_MODE_LABEL,
+  RUN_MODES,
+  type RunMode,
   type AgencyWithProfile,
   type Project,
   type StatusCategory,
   type Ticket,
   type TicketPriority,
 } from '../../../shared/runner';
-import { runnerJson } from '@/lib/runner';
+import { runnerJson, useRunnerData } from '@/lib/runner';
 import { formatDate } from '@/lib/utils';
 import { AgencyDot } from '../agencies/AgencyList';
 import { Button } from '../ui/button';
@@ -68,6 +71,7 @@ function AgentSection({ ticket, role, dirty }: { ticket: Ticket; role: string; d
           <div className="flex items-center gap-2">
             <Button variant="primary" onClick={start} disabled={starting || dirty || !ticket.active}>
               <Play className="w-4 h-4" /> {starting ? 'Starting…' : `Run ${role || 'dev'}`}
+              {(role || 'dev') === 'dev' && !starting && <span className="text-slate-300 font-normal">· {RUN_MODE_LABEL[ticket.effectiveMode]}</span>}
             </Button>
             {dirty && <span className="text-xs text-slate-500">Save your changes first</span>}
           </div>
@@ -115,7 +119,9 @@ export function TicketDrawer({
   const [projectId, setProjectId] = useState(ticket.projectId ?? '');
   const [role, setRole] = useState(ticket.role);
   const [brief, setBrief] = useState(ticket.brief);
-  const [planReview, setPlanReview] = useState(ticket.planReview);
+  const [runMode, setRunMode] = useState<RunMode | ''>(ticket.runMode ?? '');
+  const { data: globalSetting } = useRunnerData<{ mode: RunMode }>('/settings/run-mode', ['ticket.']);
+  const globalMode: RunMode = globalSetting?.mode ?? (ticket.modeSource === 'global' ? ticket.effectiveMode : 'auto');
   const [title, setTitle] = useState(ticket.title);
   const [description, setDescription] = useState(ticket.description);
   const [localStatus, setLocalStatus] = useState<StatusCategory | ''>(ticket.localStatus ?? '');
@@ -134,7 +140,7 @@ export function TicketDrawer({
     projectId !== (ticket.projectId ?? '') ||
     role !== ticket.role ||
     brief !== ticket.brief ||
-    planReview !== ticket.planReview ||
+    runMode !== (ticket.runMode ?? '') ||
     localStatus !== (ticket.localStatus ?? '') ||
     (manual &&
       (title !== ticket.title ||
@@ -150,7 +156,7 @@ export function TicketDrawer({
         ...(projectId !== (ticket.projectId ?? '') ? { projectId: projectId || null } : {}),
         role,
         brief,
-        planReview,
+        ...(runMode !== (ticket.runMode ?? '') ? { runMode: runMode || null } : {}),
         ...(localStatus !== (ticket.localStatus ?? '') ? { localStatus: localStatus || null } : {}),
         ...(manual ? { title, description, priority, url } : {}),
       });
@@ -307,10 +313,19 @@ export function TicketDrawer({
           <Field label="Extra brief" hint="Added to the ticket for every agent: clarifications, Figma frames, things the client said elsewhere.">
             <Textarea value={brief} onChange={(e) => setBrief(e.target.value)} rows={4} />
           </Field>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={planReview} onChange={(e) => setPlanReview(e.target.checked)} />
-            Review Dev&apos;s plan before it starts coding
-          </label>
+          <Field
+            label="Agent mode"
+            hint={RUN_MODES.find((m) => m.id === (runMode || globalMode))?.description}
+          >
+            <Select value={runMode} onChange={(e) => setRunMode(e.target.value as RunMode | '')}>
+              <option value="">Global default ({RUN_MODE_LABEL[globalMode]})</option>
+              {RUN_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </section>
 
         <AgentSection ticket={ticket} role={role} dirty={Boolean(dirty)} />

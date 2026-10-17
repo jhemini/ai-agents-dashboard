@@ -1,4 +1,4 @@
-import type { Agency, Project, QaReport, Ticket } from '../../../shared/runner';
+import type { Agency, Project, QaReport, RunMode, Ticket } from '../../../shared/runner';
 
 export interface RoleDefinition {
   label: string;
@@ -81,6 +81,7 @@ export function systemAppend(opts: {
   worktree: string;
   mainFolder?: { keepFiles: string[] };
   qa?: { branch: string | null; sha: string; linked: string[] };
+  mode?: RunMode;
 }) {
   const def = roleDefinition(opts.role);
   const where = opts.qa
@@ -96,6 +97,9 @@ export function systemAppend(opts: {
     `# Agent Dashboard run — ${def.label} for ${opts.agency.name}`,
     def.instructions,
     `## Guardrails\n${NO_REMOTE}\n${where}`,
+    opts.mode === 'chat'
+      ? '## Chat mode\nThe developer wants to talk this ticket through. Read, investigate and answer — do not edit files, commit, or start implementing. If a change is needed, describe it.'
+      : '',
     opts.agencyRules ? `## ${opts.agency.name} rules (AGENCY.md)\n${opts.agencyRules}` : '',
   ]
     .filter(Boolean)

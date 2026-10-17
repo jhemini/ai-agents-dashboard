@@ -1,4 +1,5 @@
-import type { AttentionReason, BoardColumn, BoardReason, StatusCategory, Ticket, TicketOrigin, TicketPriority } from '../../../shared/runner';
+import type { AttentionReason, BoardColumn, BoardReason, RunMode, StatusCategory, Ticket, TicketOrigin, TicketPriority } from '../../../shared/runner';
+import { defaultRunMode, isRunMode } from '../modes';
 import { getAgency } from '../agencies';
 import { db } from '../db';
 import { emit } from '../events';
@@ -36,6 +37,7 @@ interface TicketRow {
   plan_review: number;
   local_status: StatusCategory | null;
   qa_rounds: number;
+  run_mode: RunMode | null;
   created_at: string;
   updated_at: string;
   project_type: string | null;
@@ -81,7 +83,7 @@ function autoQaFor(agencyId: string, cache: AgencyQa): boolean {
   return cache.get(agencyId)!;
 }
 
-function toTicket(r: TicketRow, runs: LatestRuns, qaCache: AgencyQa = new Map()): Ticket {
+function toTicket(r: TicketRow, runs: LatestRuns, qaCache: AgencyQa = new Map(), globalMode: RunMode = defaultRunMode()): Ticket {
   const figmaLinks = JSON.parse(r.figma_links) as string[];
   const run = runs.get(r.id);
   return {
@@ -115,6 +117,9 @@ function toTicket(r: TicketRow, runs: LatestRuns, qaCache: AgencyQa = new Map())
     localStatus: r.local_status,
     ...boardPlacement(r.status_category, r.local_status, run, autoQaFor(r.agency_id, qaCache)),
     qaRounds: r.qa_rounds,
+    runMode: r.run_mode,
+    effectiveMode: r.run_mode ?? globalMode,
+    modeSource: r.run_mode ? 'ticket' : 'global',
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -133,7 +138,8 @@ export function listTickets({ agencyId, includeInactive = false }: { agencyId?: 
   const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(t.source_updated_at, t.updated_at) DESC`;
   const runs = latestRunsByTicket();
   const qaCache: AgencyQa = new Map();
-  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map((r) => toTicket(r, runs, qaCache));
+  const globalMode = defaultRunMode();
+  return (db.prepare(sql).all(...args) as unknown as TicketRow[]).map((r) => toTicket(r, runs, qaCache, globalMode));
 }
 
 export function getTicket(id: string): Ticket {
@@ -231,6 +237,8 @@ export interface TicketUpdate {
   planReview?: boolean;
   /** Dashboard-only status override; null clears it. */
   localStatus?: StatusCategory | null;
+  /** Agent mode for this ticket; null = follow the global default. */
+  runMode?: RunMode | null;
   // Manual tickets only:
   title?: string;
   description?: string;
@@ -253,12 +261,13 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
   if (input.statusCategory && !CATEGORIES.includes(input.statusCategory)) throw new HttpError(400, 'Invalid status');
   if (input.priority && !PRIORITY_VALUES.includes(input.priority)) throw new HttpError(400, 'Invalid priority');
   if (input.localStatus && !CATEGORIES.includes(input.localStatus)) throw new HttpError(400, 'Invalid dashboard status');
+  if (input.runMode !== undefined && input.runMode !== null && !isRunMode(input.runMode)) throw new HttpError(400, 'Unknown agent mode');
 
   const projectChanged = input.projectId !== undefined;
   const manual = t.source === 'manual';
   const description = manual && input.description !== undefined ? input.description : t.description;
   db.prepare(
-    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?, local_status = ?,
+    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?, local_status = ?, run_mode = ?,
        title = ?, description = ?, url = ?, status_category = ?, status = ?, priority = ?, figma_links = ?, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -268,6 +277,7 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
     input.brief ?? t.brief,
     (input.planReview ?? t.planReview) ? 1 : 0,
     input.localStatus !== undefined ? input.localStatus : t.localStatus,
+    input.runMode !== undefined ? input.runMode : t.runMode,
     manual && input.title?.trim() ? input.title.trim() : t.title,
     description,
     manual && input.url !== undefined ? input.url : t.url,

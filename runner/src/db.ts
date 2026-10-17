@@ -199,6 +199,13 @@ config.yml
     value TEXT NOT NULL
   );
   `,
+  `
+  -- Agent mode (auto | accept_edits | manual | plan | chat). Ticket value overrides the global default.
+  ALTER TABLE tickets ADD COLUMN run_mode TEXT;
+  ALTER TABLE runs ADD COLUMN mode TEXT;
+  -- The old "review Dev's plan first" checkbox becomes Plan mode.
+  UPDATE tickets SET run_mode = 'plan' WHERE plan_review = 1;
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

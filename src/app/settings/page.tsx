@@ -1,4 +1,5 @@
 import { PageHeader } from '@/components/PageHeader';
+import { DefaultModePanel } from '@/components/DefaultModePanel';
 import { IdentityRulesPanel } from '@/components/IdentityRulesPanel';
 import { SecretsPanel } from '@/components/SecretsPanel';
 
@@ -7,8 +8,9 @@ export default function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Stored secrets (API tokens, Theme Access passwords) and commit identity rules."
+        description="Default agent mode, stored secrets (API tokens, Theme Access passwords) and commit identity rules."
       />
+      <DefaultModePanel />
       <SecretsPanel />
       <IdentityRulesPanel />
     </>

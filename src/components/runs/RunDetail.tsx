@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, Copy, ExternalLink, GitBranch, GitCommit, Play, Send, Square } from 'lucide-react';
-import type { AgencyWithProfile, Run, RunDiff, RunRequest, Ticket } from '../../../shared/runner';
+import { RUN_MODES, type AgencyWithProfile, type Run, type RunDiff, type RunRequest, type Ticket } from '../../../shared/runner';
 import { runnerJson, useRunLog, useRunnerData } from '@/lib/runner';
 import { AgencyDot } from '../agencies/AgencyList';
 import { Button } from '../ui/button';
@@ -124,6 +124,20 @@ export function RunDetail({ id }: { id: string }) {
           <h1 className="mt-1 text-xl font-semibold text-slate-900">{run.ticket.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
             <RunStatusBadge status={run.status} role={run.role} />
+            {run.role === 'dev' && run.mode && (
+              <select
+                value={run.mode}
+                onChange={(e) => act(() => runnerJson(`/runs/${id}/mode`, 'POST', { mode: e.target.value }))}
+                className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
+                title={live ? 'Switch mode now (applies immediately)' : 'Mode for the next follow-up'}
+              >
+                {RUN_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} mode
+                  </option>
+                ))}
+              </select>
+            )}
             {run.branch && (
               <span className="flex items-center gap-1 font-mono">
                 <GitBranch className="w-3.5 h-3.5" /> {run.branch}

@@ -299,6 +299,11 @@ export interface Ticket {
   boardReason: BoardReason;
   /** Failed QA rounds in a row (reset when QA passes). */
   qaRounds: number;
+  /** Mode set on this ticket; null = use the global default. */
+  runMode: RunMode | null;
+  /** Mode the next Dev run will use, and where it comes from. */
+  effectiveMode: RunMode;
+  modeSource: 'ticket' | 'global';
   createdAt: string;
   updatedAt: string;
 }
@@ -312,6 +317,20 @@ export interface TicketSyncState {
   matched: number;
   syncing: boolean;
 }
+
+// --- Agent modes ---------------------------------------------------------------------
+
+export type RunMode = 'auto' | 'accept_edits' | 'manual' | 'plan' | 'chat';
+
+export const RUN_MODES: { id: RunMode; label: string; description: string }[] = [
+  { id: 'auto', label: 'Auto', description: 'Works without asking. Only guarded actions (push, publish, client posts) need you.' },
+  { id: 'accept_edits', label: 'Accept edits', description: 'Edits files freely; asks before running any command.' },
+  { id: 'manual', label: 'Manual', description: 'Asks before every file edit, command and tool action.' },
+  { id: 'plan', label: 'Plan', description: 'Read-only until you approve its plan, then continues in Auto.' },
+  { id: 'chat', label: 'Chat', description: 'Discussion only: reads and answers, never changes files.' },
+];
+
+export const RUN_MODE_LABEL = Object.fromEntries(RUN_MODES.map((m) => [m.id, m.label])) as Record<RunMode, string>;
 
 // --- Runs (Phase 3) ----------------------------------------------------------------
 
@@ -366,6 +385,8 @@ export interface Run extends RunSummary {
   workspace: MainFolderState | null;
   qaReport: QaReport | null;
   headSha: string | null;
+  /** Agent mode for this run (review roles always run read-only in auto). */
+  mode: RunMode | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;

@@ -21,6 +21,8 @@ export interface GuardContext {
   canEdit: boolean;
   /** Working directly in your repo folder, next to your own (stashed) changes and kept files. */
   mainFolder?: boolean;
+  /** Folders outside the worktree the agent may write to (e.g. the profile's plans/ folder for Plan mode). */
+  extraWritePaths?: string[];
 }
 
 const allow: GuardVerdict = { decision: 'allow' };
@@ -220,9 +222,33 @@ export function checkTool(toolName: string, input: Record<string, unknown>, ctx:
   if (EDIT_TOOLS.has(toolName)) {
     if (!ctx.canEdit) return deny('This role reviews only; it must not edit files.');
     const path = String(input.file_path ?? input.notebook_path ?? '');
-    if (path && !path.startsWith(ctx.worktree)) return approval(`Edit a file outside the worktree: ${path}`);
+    const inside = path.startsWith(ctx.worktree) || (ctx.extraWritePaths ?? []).some((p) => path.startsWith(`${p}/`));
+    if (path && !inside) return approval(`Edit a file outside the worktree: ${path}`);
     return allow;
   }
   if (toolName.startsWith('mcp__')) return checkMcp(toolName);
   return allow;
+}
+
+// --- Agent modes -------------------------------------------------------------------------
+
+/** Tools that only read or coordinate; never need a mode approval. */
+const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode', 'Skill', 'Task', 'Agent']);
+
+export type ModeDecision = 'allow' | 'ask' | 'deny';
+
+/**
+ * What the agent mode adds on top of the guardrails, for a call the guardrails allow:
+ *   auto         → allow
+ *   accept_edits → file edits allowed, everything else (commands, MCP actions) asks
+ *   manual       → anything that isn't read-only asks
+ *   plan         → allow (Claude Code itself keeps plan mode read-only until the plan is approved)
+ *   chat         → file edits denied; commands and MCP actions ask
+ */
+export function modeDecision(mode: string, toolName: string): ModeDecision {
+  if (mode === 'auto' || mode === 'plan' || READ_ONLY_TOOLS.has(toolName)) return 'allow';
+  const isEdit = EDIT_TOOLS.has(toolName);
+  if (mode === 'chat') return isEdit ? 'deny' : 'ask';
+  if (mode === 'accept_edits') return isEdit ? 'allow' : 'ask';
+  return 'ask'; // manual
 }
