@@ -72,7 +72,13 @@ export function TicketCard({
           </span>
         )}
       </div>
-      {ticket.run && <RunStatusBadge status={ticket.run.status} role={ticket.run.role} />}
+      {ticket.run && (
+        <RunStatusBadge
+          status={ticket.run.status}
+          role={ticket.run.role}
+          who={ticket.run.agent ? `${ticket.run.agent.avatar} ${ticket.run.agent.name}` : undefined}
+        />
+      )}
       {needsAttention && (
         <p className="flex items-start gap-1 text-[11px] text-amber-700">
           <AlertTriangle className="w-3 h-3 mt-px shrink-0" />

@@ -123,6 +123,11 @@ export function RunDetail({ id }: { id: string }) {
           </div>
           <h1 className="mt-1 text-xl font-semibold text-slate-900">{run.ticket.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+            {run.agent && (
+              <span className="flex items-center gap-1 text-slate-700">
+                <span className="text-base leading-none">{run.agent.avatar}</span> {run.agent.name}
+              </span>
+            )}
             <RunStatusBadge status={run.status} role={run.role} />
             {run.role === 'dev' && run.mode && (
               <select

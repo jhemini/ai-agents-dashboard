@@ -206,6 +206,24 @@ config.yml
   -- The old "review Dev's plan first" checkbox becomes Plan mode.
   UPDATE tickets SET run_mode = 'plan' WHERE plan_review = 1;
   `,
+  `
+  -- The team: named agents per agency. Each works one ticket at a time, so the number of active agents
+  -- with a role is that agency's capacity for the role.
+  CREATE TABLE agents (
+    id           TEXT PRIMARY KEY,
+    agency_id    TEXT NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    avatar       TEXT NOT NULL DEFAULT '',
+    color        TEXT NOT NULL DEFAULT '#64748b',
+    instructions TEXT NOT NULL DEFAULT '',
+    active       INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+  CREATE INDEX agents_agency_role ON agents(agency_id, role);
+  ALTER TABLE runs ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL;
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { MainFolderState, QaReport, QaVerdict, Run, RunMode, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
+import type { AgentRef, MainFolderState, QaReport, QaVerdict, Run, RunMode, RunRequest, RunStatus, RunWithTicket } from '../../../shared/runner';
 import { db } from '../db';
 import { emit } from '../events';
 import { HttpError } from '../http';
@@ -27,6 +27,7 @@ interface RunRow {
   qa_report: string | null;
   head_sha: string | null;
   mode: RunMode | null;
+  agent_id: string | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -56,6 +57,12 @@ function segmentTotals(runId: string) {
   return { workingMs, waitingMs };
 }
 
+function agentFor(id: string | null): AgentRef | null {
+  if (!id) return null;
+  const a = db.prepare('SELECT id, name, role, avatar, color FROM agents WHERE id = ?').get(id) as AgentRef | undefined;
+  return a ?? null;
+}
+
 function toRun(r: RunRow): Run {
   const { n } = db.prepare("SELECT COUNT(*) AS n FROM run_requests WHERE run_id = ? AND status = 'pending'").get(r.id) as { n: number };
   return {
@@ -83,6 +90,7 @@ function toRun(r: RunRow): Run {
     qaReport: r.qa_report ? (JSON.parse(r.qa_report) as QaReport) : null,
     headSha: r.head_sha,
     mode: r.mode,
+    agent: agentFor(r.agent_id),
     createdAt: r.created_at,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -144,6 +152,7 @@ type RunPatch = Partial<{
   qaReport: QaReport | null;
   headSha: string | null;
   mode: RunMode | null;
+  agentId: string | null;
 }>;
 
 const COLUMNS: Record<keyof RunPatch, string> = {
@@ -164,6 +173,7 @@ const COLUMNS: Record<keyof RunPatch, string> = {
   qaReport: 'qa_report',
   headSha: 'head_sha',
   mode: 'mode',
+  agentId: 'agent_id',
 };
 
 const ACTIVE = new Set<RunStatus>(['queued', 'starting', 'running', 'waiting']);
@@ -278,15 +288,15 @@ export function expireStaleRuns() {
 /** Ticket-level view used by the ticket list: latest run per ticket. */
 export function latestRunsByTicket(): Map<
   string,
-  { id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number }
+  { id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number; agent: AgentRef | null }
 > {
   const rows = db
     .prepare(
-      `SELECT r.ticket_id, r.id, r.role, r.status, r.verdict, r.updated_at,
+      `SELECT r.ticket_id, r.id, r.role, r.status, r.verdict, r.updated_at, r.agent_id,
          (SELECT COUNT(*) FROM run_requests q WHERE q.run_id = r.id AND q.status = 'pending') AS pending
        FROM runs r
        WHERE r.id = (SELECT r2.id FROM runs r2 WHERE r2.ticket_id = r.ticket_id ORDER BY r2.updated_at DESC, r2.created_at DESC LIMIT 1)`
     )
-    .all() as { ticket_id: string; id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number }[];
-  return new Map(rows.map((r) => [r.ticket_id, r]));
+    .all() as { ticket_id: string; id: string; role: string; status: RunStatus; verdict: QaVerdict | null; updated_at: string; pending: number; agent_id: string | null }[];
+  return new Map(rows.map((r) => [r.ticket_id, { ...r, agent: agentFor(r.agent_id) }]));
 }

@@ -41,7 +41,8 @@ export type RunnerEventType =
   | 'run.status'
   | 'run.log'
   | 'run.request'
-  | 'run.request_resolved';
+  | 'run.request_resolved'
+  | 'team.saved';
 
 export interface RunnerEvent<P = Record<string, unknown>> {
   id: number;
@@ -318,6 +319,38 @@ export interface TicketSyncState {
   syncing: boolean;
 }
 
+// --- Team (named agents) ----------------------------------------------------------------
+
+export interface TeamAgent {
+  id: string;
+  agencyId: string;
+  name: string;
+  role: string;
+  avatar: string;
+  color: string;
+  /** Extra instructions this agent always follows (style, focus, quirks). */
+  instructions: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentRef {
+  id: string;
+  name: string;
+  role: string;
+  avatar: string;
+  color: string;
+}
+
+export const ROLE_LABELS: Record<string, string> = {
+  dev: 'Developer',
+  qa: 'QA',
+  coo: 'Operations',
+  client: 'Client manager',
+  growth: 'Growth',
+};
+
 // --- Agent modes ---------------------------------------------------------------------
 
 export type RunMode = 'auto' | 'accept_edits' | 'manual' | 'plan' | 'chat';
@@ -359,6 +392,8 @@ export interface RunSummary {
   status: RunStatus;
   /** QA runs only. */
   verdict: QaVerdict | null;
+  /** Team member who picked the run up (null until it starts). */
+  agent: AgentRef | null;
   updatedAt: string;
 }
 

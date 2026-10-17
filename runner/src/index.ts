@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { DATA_DIR, HOST, PORT, VERSION } from './config';
 import { listAgencies, seedAgencies } from './agencies';
 import { seedIdentities } from './identity';
+import { seedTeam } from './team';
 import { emit } from './events';
 import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
@@ -36,6 +37,7 @@ const server = createServer((req, res) => void router.handle(req, res));
 async function main() {
   seedAgencies();
   seedIdentities();
+  seedTeam();
   expireStaleRuns();
   const detecting = detectTools();
   await restorePendingFolders();

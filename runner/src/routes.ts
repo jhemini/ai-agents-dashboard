@@ -1,5 +1,6 @@
 import type { IdentityRule, IntegrationKind, RunMode, RunnerHealth } from '../../shared/runner';
 import { defaultRunMode, setDefaultRunMode } from './modes';
+import { createTeamAgent, deleteTeamAgent, listTeam, type TeamAgentInput, updateTeamAgent } from './team';
 import { identityRules, resolveIdentity, setIdentityRules } from './identity';
 import {
   type AgencyInput,
@@ -95,6 +96,19 @@ router.delete('/secrets/:name', async (_req, _res, { name }) => {
   if (!SECRET_NAME.test(name)) throw new HttpError(400, 'Invalid secret name');
   await deleteSecret(name);
   emit('secret.deleted', { name });
+  return { ok: true };
+});
+
+// --- Team --------------------------------------------------------------------
+
+router.get('/team', (_req, _res, _params, url) => listTeam(url.searchParams.get('agencyId') ?? undefined));
+
+router.post('/team', async (req) => createTeamAgent(await readJson<TeamAgentInput>(req)));
+
+router.put('/team/:id', async (req, _res, { id }) => updateTeamAgent(id, await readJson<TeamAgentInput>(req)));
+
+router.delete('/team/:id', (_req, _res, { id }) => {
+  deleteTeamAgent(id);
   return { ok: true };
 });
 

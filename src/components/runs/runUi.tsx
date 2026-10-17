@@ -12,14 +12,14 @@ const STATUS: Record<RunStatus, { label: string; className: string }> = {
   interrupted: { label: 'Interrupted', className: 'bg-orange-100 text-orange-700' },
 };
 
-export function RunStatusBadge({ status, role, className }: { status: RunStatus; role?: string; className?: string }) {
+export function RunStatusBadge({ status, role, who, className }: { status: RunStatus; role?: string; who?: string; className?: string }) {
   const s = STATUS[status];
   const live = status === 'running' || status === 'starting';
   return (
     <span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium', s.className, className)}>
       {live && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
       {status === 'waiting' && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />}
-      {role ? `${role.toUpperCase()} · ` : ''}
+      {who ? `${who} · ` : role ? `${role.toUpperCase()} · ` : ''}
       {s.label}
     </span>
   );

@@ -82,6 +82,7 @@ export function systemAppend(opts: {
   mainFolder?: { keepFiles: string[] };
   qa?: { branch: string | null; sha: string; linked: string[] };
   mode?: RunMode;
+  agent?: { name: string; instructions: string };
 }) {
   const def = roleDefinition(opts.role);
   const where = opts.qa
@@ -95,7 +96,9 @@ export function systemAppend(opts: {
     : `Work only inside ${opts.worktree} (branch ${opts.branch}, based on ${opts.baseBranch}).`;
   return [
     `# Agent Dashboard run — ${def.label} for ${opts.agency.name}`,
+    opts.agent ? `Your name on the team is ${opts.agent.name}.` : '',
     def.instructions,
+    opts.agent?.instructions ? `## Your personal working notes\n${opts.agent.instructions}` : '',
     `## Guardrails\n${NO_REMOTE}\n${where}`,
     opts.mode === 'chat'
       ? '## Chat mode\nThe developer wants to talk this ticket through. Read, investigate and answer — do not edit files, commit, or start implementing. If a change is needed, describe it.'

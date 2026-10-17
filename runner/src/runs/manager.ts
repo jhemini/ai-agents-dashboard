@@ -9,11 +9,12 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { RUN_MODE_LABEL, type MainFolderState, type QaReport, type Run, type RunLogPayload, type RunMode } from '../../../shared/runner';
+import { ROLE_LABELS, RUN_MODE_LABEL, type MainFolderState, type QaReport, type Run, type RunLogPayload, type RunMode } from '../../../shared/runner';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { isRunMode } from '../modes';
 import { getAgency } from '../agencies';
 import { identityEnv, resolveIdentity } from '../identity';
+import { capacityFor, pickAgent } from '../team';
 import { DATA_DIR, VERSION } from '../config';
 import { db } from '../db';
 import { emit } from '../events';
@@ -99,6 +100,11 @@ function concurrencyFor(agencyId: string): number {
   return readRules(getAgency(agencyId).profileDir).rules?.concurrency ?? 1;
 }
 
+/** Free capacity: one ticket per active team agent with the role (or AGENCY.md concurrency when there are none). */
+function capacity(agencyId: string, role: string): number {
+  return capacityFor(agencyId, role, concurrencyFor(agencyId));
+}
+
 function busySlots(agencyId: string, role: string): number {
   const { n } = db
     .prepare("SELECT COUNT(*) AS n FROM runs WHERE agency_id = ? AND role = ? AND status IN ('starting', 'running', 'waiting')")
@@ -131,7 +137,7 @@ export function processQueue() {
   for (const r of queued) {
     if (active.has(r.id)) continue;
     if (mainFolderBusy(r.project_id, r.role)) continue;
-    if (busySlots(r.agency_id, r.role) < concurrencyFor(r.agency_id)) void launch(r.id);
+    if (busySlots(r.agency_id, r.role) < capacity(r.agency_id, r.role)) void launch(r.id);
   }
 }
 
@@ -212,7 +218,11 @@ async function launch(runId: string) {
   let qaRepo: string | null = null;
 
   try {
-    let run = updateRun(runId, { status: 'starting', error: null });
+    let run = getRun(runId);
+    // A team member picks the run up: the same one as last time if free, else whoever's been idle longest.
+    const member = pickAgent(run.agencyId, run.role, run.agent?.id ?? null);
+    run = updateRun(runId, { status: 'starting', error: null, agentId: member?.id ?? run.agent?.id ?? null });
+    if (member) log(runId, { kind: 'info', text: `${member.avatar} ${member.name} (${ROLE_LABELS[member.role] ?? member.role}) picked this up` });
     const ticket = getTicket(run.ticketId);
     const agency = getAgency(run.agencyId);
     const def = roleDefinition(run.role);
@@ -432,6 +442,7 @@ async function launch(runId: string) {
             mainFolder: mainFolder ? { keepFiles: mainFolder.keepFiles } : undefined,
             qa: qaWorkspace ? { branch: qaWorkspace.branch, sha: qaWorkspace.sha, linked: qaWorkspace.linked } : undefined,
             mode: entry.mode,
+            agent: member ? { name: member.name, instructions: member.instructions } : undefined,
           }),
         },
         permissionMode: SDK_MODE[entry.mode],
