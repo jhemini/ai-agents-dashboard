@@ -50,6 +50,18 @@ const JIRA_FIELDS = 'summary,description,status,priority,issuetype,assignee,labe
  */
 export async function fetchJira(site: string, email: string, token: string): Promise<NormalizedTicket[]> {
   const headers = { Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}` };
+  // Check the login first: with bad credentials Jira's search doesn't fail, it answers anonymously with zero
+  // results — which would look like "no tickets" and mark every ticket inactive.
+  try {
+    await request(`https://${site}/rest/api/3/myself`, headers);
+  } catch (err) {
+    if (/HTTP 40[13]/.test((err as Error).message)) {
+      throw new SourceError(
+        `Jira rejected the login for ${email} (the API token may have expired or been revoked). Create a new token at id.atlassian.com → Security → API tokens and save it on the agency's Integrations tab.`
+      );
+    }
+    throw err;
+  }
   const jql = 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC';
   const tickets: NormalizedTicket[] = [];
   let nextPageToken: string | undefined;
