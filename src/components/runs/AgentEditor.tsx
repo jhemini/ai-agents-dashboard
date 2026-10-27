@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { ROLE_LABELS, type Agency, type TeamAgent } from '../../../shared/runner';
+import { FALLBACK_MODEL, ROLE_DEFAULT_MODEL, ROLE_LABELS, type Agency, type TeamAgent } from '../../../shared/runner';
+import { ModelSelect } from '../ModelSelect';
 import { runnerJson } from '@/lib/runner';
 import { Button } from '../ui/button';
 import { Field, Select } from '../ui/field';
@@ -18,6 +19,7 @@ export const newAgentDraft = (agencyId = ''): AgentDraft => ({
   avatar: '',
   color: '',
   instructions: '',
+  model: '',
   active: true,
 });
 
@@ -105,6 +107,21 @@ export function AgentEditor({ draft: initial, agencies, onClose }: { draft: Agen
           )}
         </Field>
       </div>
+      <Field
+        label="Claude model"
+        hint={`Auto uses the role default: ${ROLE_DEFAULT_MODEL[draft.role] ?? FALLBACK_MODEL} for ${ROLE_LABELS[draft.role] ?? draft.role}. A ticket can still override it.`}
+      >
+        {draft.agencyId ? (
+          <ModelSelect
+            agencyId={draft.agencyId}
+            value={draft.model}
+            onChange={(v) => set('model', v)}
+            autoLabel={`Auto (${ROLE_DEFAULT_MODEL[draft.role] ?? FALLBACK_MODEL} — role default)`}
+          />
+        ) : (
+          <p className="text-xs text-slate-400">Choose an agency first.</p>
+        )}
+      </Field>
       <div className="grid grid-cols-[auto_1fr] gap-3 items-center">
         <Field label="Colour">
           <input type="color" value={draft.color || '#64748b'} onChange={(e) => set('color', e.target.value)} className="h-9 w-12 rounded border border-slate-200" />

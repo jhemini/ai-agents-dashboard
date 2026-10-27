@@ -224,6 +224,12 @@ config.yml
   CREATE INDEX agents_agency_role ON agents(agency_id, role);
   ALTER TABLE runs ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL;
   `,
+  `
+  -- Claude model: ticket override > agent setting > role default (QA → sonnet, Dev → opus). '' / NULL = automatic.
+  ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT '';
+  ALTER TABLE tickets ADD COLUMN model TEXT;
+  ALTER TABLE runs ADD COLUMN model TEXT;
+  `,
 ];
 
 function migrate(db: DatabaseSync) {

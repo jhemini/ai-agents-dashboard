@@ -3,6 +3,7 @@ import { DATA_DIR, HOST, PORT, VERSION } from './config';
 import { listAgencies, seedAgencies } from './agencies';
 import { seedIdentities } from './identity';
 import { seedTeam } from './team';
+import { refreshAllModels } from './models';
 import { emit } from './events';
 import { cachedMcp, checkMcp } from './mcp';
 import { profileEnv } from './paths';
@@ -54,6 +55,8 @@ async function main() {
 }
 
 function startBackgroundJobs() {
+  void refreshAllModels();
+  setInterval(() => void refreshAllModels(), 6 * 60 * 60_000).unref();
   void checkAllMcp();
   setInterval(() => void checkAllMcp(), MCP_CHECK_INTERVAL).unref();
   setTimeout(() => void syncAll(), 3_000);

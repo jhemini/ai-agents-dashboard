@@ -9,12 +9,13 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { ROLE_LABELS, RUN_MODE_LABEL, type MainFolderState, type QaReport, type Run, type RunLogPayload, type RunMode } from '../../../shared/runner';
+import { resolveModel, ROLE_LABELS, RUN_MODE_LABEL, type MainFolderState, type QaReport, type Run, type RunLogPayload, type RunMode } from '../../../shared/runner';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { isRunMode } from '../modes';
 import { getAgency } from '../agencies';
 import { identityEnv, resolveIdentity } from '../identity';
 import { capacityFor, pickAgent } from '../team';
+import { usableModel } from '../models';
 import { DATA_DIR, VERSION } from '../config';
 import { db } from '../db';
 import { emit } from '../events';
@@ -405,6 +406,16 @@ async function launch(runId: string) {
       return {};
     };
 
+    // --- Model: ticket override > agent setting > role default (Dev → Opus, QA → Sonnet) --------------
+    const resolved = run.model && run.sessionId ? { model: run.model, source: 'ticket' as const } : resolveModel(run.role, member?.model ?? null, ticket.model);
+    const usable = await usableModel(agency.id, resolved.model);
+    if (usable.note) log(runId, { kind: 'error', text: usable.note });
+    const modelChoice = {
+      model: usable.model,
+      why: run.model && run.sessionId ? 'kept from this run' : resolved.source === 'ticket' ? 'ticket setting' : resolved.source === 'agent' ? `${member?.name}'s setting` : `${ROLE_LABELS[run.role] ?? run.role} default`,
+    };
+    if (usable.model && usable.model !== run.model) updateRun(runId, { model: usable.model });
+
     // --- Session -----------------------------------------------------------------------
     const message = queuedMessages.get(runId);
     queuedMessages.delete(runId);
@@ -422,6 +433,7 @@ async function launch(runId: string) {
       prompt: entry.input,
       options: {
         cwd,
+        ...(modelChoice.model ? { model: modelChoice.model } : {}),
         env: {
           ...profileEnv(agency.profileDir),
           ...(identity ? identityEnv(identity) : {}),
@@ -459,6 +471,7 @@ async function launch(runId: string) {
     entry.query = q;
     updateRun(runId, { status: 'running' });
     if (def.canEdit) log(runId, { kind: 'info', text: `Mode: ${RUN_MODE_LABEL[entry.mode]}` });
+    log(runId, { kind: 'info', text: `Model: ${modelChoice.model ?? 'account default'} (${modelChoice.why})` });
     if (identity && def.canEdit) {
       const why = identity.source === 'project' ? 'project setting' : identity.source === 'folder' ? `folder rule ${identity.folder}` : `${agency.name} identity`;
       log(runId, { kind: 'info', text: `Commits as ${identity.name} <${identity.email}> (${why})` });
@@ -716,4 +729,16 @@ export async function setRunMode(runId: string, mode: unknown): Promise<Run> {
   }
   log(runId, { kind: 'info', text: `Mode switched to ${RUN_MODE_LABEL[mode]}` });
   return updateRun(runId, { mode });
+}
+
+/** Switches the model a run uses — immediately when it's live, otherwise from its next launch. */
+export async function setRunModel(runId: string, model: unknown): Promise<Run> {
+  if (typeof model !== 'string' || !model.trim()) throw new HttpError(400, 'Choose a model');
+  const run = getRun(runId);
+  const usable = await usableModel(run.agencyId, model.trim());
+  if (!usable.model) throw new HttpError(400, usable.note ?? 'Model not available');
+  const entry = active.get(runId);
+  if (entry) await entry.query?.setModel(usable.model).catch(() => {});
+  log(runId, { kind: 'info', text: `Model switched to ${usable.model}` });
+  return updateRun(runId, { model: usable.model });
 }

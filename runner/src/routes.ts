@@ -45,7 +45,8 @@ import {
   updateTicket,
 } from './tickets/store';
 import { syncAgency, syncAll, syncStates } from './tickets/sync';
-import { respondToRequest, restoreFolder, resumeRun, sendMessage, setRunMode, startRun, stopRun } from './runs/manager';
+import { respondToRequest, restoreFolder, resumeRun, sendMessage, setRunMode, setRunModel, startRun, stopRun } from './runs/manager';
+import { modelsFor, refreshModels } from './models';
 import { getRun, listRequests, listRuns, updateRun } from './runs/store';
 import { worktreeDiff } from './runs/worktree';
 import { gitProblem, tools } from './tools';
@@ -262,6 +263,14 @@ router.post('/tickets/:id/runs', async (req, _res, { id }) => {
   const body = await readJson<{ role?: string; message?: string; mode?: RunMode }>(req);
   return startRun(id, body);
 });
+
+router.post('/runs/:id/model', async (req, _res, { id }) => {
+  const { model } = await readJson<{ model?: string }>(req);
+  return setRunModel(id, model);
+});
+
+router.get('/agencies/:id/models', (_req, _res, { id }) => modelsFor(id));
+router.post('/agencies/:id/models/refresh', (_req, _res, { id }) => refreshModels(id));
 
 router.post('/runs/:id/mode', async (req, _res, { id }) => {
   const { mode } = await readJson<{ mode?: string }>(req);

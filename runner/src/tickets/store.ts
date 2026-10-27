@@ -38,6 +38,7 @@ interface TicketRow {
   local_status: StatusCategory | null;
   qa_rounds: number;
   run_mode: RunMode | null;
+  model: string | null;
   created_at: string;
   updated_at: string;
   project_type: string | null;
@@ -120,6 +121,7 @@ function toTicket(r: TicketRow, runs: LatestRuns, qaCache: AgencyQa = new Map(),
     runMode: r.run_mode,
     effectiveMode: r.run_mode ?? globalMode,
     modeSource: r.run_mode ? 'ticket' : 'global',
+    model: r.model,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -239,6 +241,8 @@ export interface TicketUpdate {
   localStatus?: StatusCategory | null;
   /** Agent mode for this ticket; null = follow the global default. */
   runMode?: RunMode | null;
+  /** Claude model for this ticket; null = the agent's setting / role default. */
+  model?: string | null;
   // Manual tickets only:
   title?: string;
   description?: string;
@@ -267,7 +271,7 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
   const manual = t.source === 'manual';
   const description = manual && input.description !== undefined ? input.description : t.description;
   db.prepare(
-    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?, local_status = ?, run_mode = ?,
+    `UPDATE tickets SET project_id = ?, project_source = ?, role = ?, brief = ?, plan_review = ?, local_status = ?, run_mode = ?, model = ?,
        title = ?, description = ?, url = ?, status_category = ?, status = ?, priority = ?, figma_links = ?, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -278,6 +282,7 @@ export function updateTicket(id: string, input: TicketUpdate): Ticket {
     (input.planReview ?? t.planReview) ? 1 : 0,
     input.localStatus !== undefined ? input.localStatus : t.localStatus,
     input.runMode !== undefined ? input.runMode : t.runMode,
+    input.model !== undefined ? input.model?.trim() || null : t.model,
     manual && input.title?.trim() ? input.title.trim() : t.title,
     description,
     manual && input.url !== undefined ? input.url : t.url,

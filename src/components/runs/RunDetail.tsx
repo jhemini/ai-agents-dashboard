@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, Copy, ExternalLink, GitBranch, GitCommit, Play, Send, Square } from 'lucide-react';
+import { ModelSelect } from '../ModelSelect';
 import { RUN_MODES, type AgencyWithProfile, type Run, type RunDiff, type RunRequest, type Ticket } from '../../../shared/runner';
 import { runnerJson, useRunLog, useRunnerData } from '@/lib/runner';
 import { AgencyDot } from '../agencies/AgencyList';
@@ -129,6 +130,15 @@ export function RunDetail({ id }: { id: string }) {
               </span>
             )}
             <RunStatusBadge status={run.status} role={run.role} />
+            {run.model && (
+              <ModelSelect
+                agencyId={run.agencyId}
+                value={run.model}
+                allowAuto={false}
+                compact
+                onChange={(m) => act(() => runnerJson(`/runs/${id}/model`, 'POST', { model: m }))}
+              />
+            )}
             {run.role === 'dev' && run.mode && (
               <select
                 value={run.mode}

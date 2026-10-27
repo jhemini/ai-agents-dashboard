@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ChevronRight, Columns3, List, Pencil, Plus, Search } from 'lucide-react';
-import { ROLE_LABELS, type AgencyWithProfile, type RunWithTicket, type TeamAgent } from '../../../shared/runner';
+import { FALLBACK_MODEL, ROLE_DEFAULT_MODEL, ROLE_LABELS, type AgencyWithProfile, type RunWithTicket, type TeamAgent } from '../../../shared/runner';
 import { useRunnerData } from '@/lib/runner';
 import { cn } from '@/lib/utils';
 import { AgencyDot } from '../agencies/AgencyList';
@@ -143,7 +143,9 @@ function AgentCard({ agent, runs, queued, agency, onEdit }: { agent: TeamAgent; 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <p className="font-semibold text-slate-900 truncate">{agent.name}</p>
-          <span className="text-[11px] text-slate-500">· {ROLE_LABELS[agent.role] ?? agent.role}</span>
+          <span className="text-[11px] text-slate-500">
+            · {ROLE_LABELS[agent.role] ?? agent.role} · {agent.model || `${ROLE_DEFAULT_MODEL[agent.role] ?? FALLBACK_MODEL} (auto)`}
+          </span>
           <button onClick={onEdit} className="ml-auto text-slate-300 hover:text-slate-600" aria-label={`Edit ${agent.name}`}>
             <Pencil className="w-3.5 h-3.5" />
           </button>

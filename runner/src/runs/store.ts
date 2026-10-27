@@ -28,6 +28,7 @@ interface RunRow {
   head_sha: string | null;
   mode: RunMode | null;
   agent_id: string | null;
+  model: string | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -91,6 +92,7 @@ function toRun(r: RunRow): Run {
     headSha: r.head_sha,
     mode: r.mode,
     agent: agentFor(r.agent_id),
+    model: r.model,
     createdAt: r.created_at,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -153,6 +155,7 @@ type RunPatch = Partial<{
   headSha: string | null;
   mode: RunMode | null;
   agentId: string | null;
+  model: string | null;
 }>;
 
 const COLUMNS: Record<keyof RunPatch, string> = {
@@ -174,6 +177,7 @@ const COLUMNS: Record<keyof RunPatch, string> = {
   headSha: 'head_sha',
   mode: 'mode',
   agentId: 'agent_id',
+  model: 'model',
 };
 
 const ACTIVE = new Set<RunStatus>(['queued', 'starting', 'running', 'waiting']);

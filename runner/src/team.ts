@@ -20,6 +20,7 @@ interface AgentRow {
   avatar: string;
   color: string;
   instructions: string;
+  model: string;
   active: number;
   created_at: string;
   updated_at: string;
@@ -33,6 +34,7 @@ const toAgent = (r: AgentRow): TeamAgent => ({
   avatar: r.avatar,
   color: r.color,
   instructions: r.instructions,
+  model: r.model,
   active: Boolean(r.active),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -74,6 +76,7 @@ export interface TeamAgentInput {
   avatar?: string;
   color?: string;
   instructions?: string;
+  model?: string;
   active?: boolean;
 }
 
@@ -90,9 +93,21 @@ export function createTeamAgent(input: TeamAgentInput): TeamAgent {
   const id = randomUUID();
   const now = new Date().toISOString();
   db.prepare(
-    `INSERT INTO agents (id, agency_id, name, role, avatar, color, instructions, active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, input.agencyId, name, role, input.avatar || defaults.avatar, input.color || defaults.color, input.instructions ?? '', input.active === false ? 0 : 1, now, now);
+    `INSERT INTO agents (id, agency_id, name, role, avatar, color, instructions, model, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.agencyId,
+    name,
+    role,
+    input.avatar || defaults.avatar,
+    input.color || defaults.color,
+    input.instructions ?? '',
+    input.model?.trim() ?? '',
+    input.active === false ? 0 : 1,
+    now,
+    now
+  );
   emit('team.saved', { agentId: id });
   return getTeamAgent(id);
 }
@@ -101,12 +116,13 @@ export function updateTeamAgent(id: string, input: TeamAgentInput): TeamAgent {
   const a = getTeamAgent(id);
   const role = input.role !== undefined ? input.role.trim().toLowerCase() : a.role;
   if (!ROLE_ID.test(role)) throw new HttpError(400, 'Role must be a short lowercase id like dev, qa, coo');
-  db.prepare('UPDATE agents SET name = ?, role = ?, avatar = ?, color = ?, instructions = ?, active = ?, updated_at = ? WHERE id = ?').run(
+  db.prepare('UPDATE agents SET name = ?, role = ?, avatar = ?, color = ?, instructions = ?, model = ?, active = ?, updated_at = ? WHERE id = ?').run(
     input.name?.trim() || a.name,
     role,
     input.avatar ?? a.avatar,
     input.color || a.color,
     input.instructions ?? a.instructions,
+    input.model !== undefined ? input.model.trim() : a.model,
     (input.active ?? a.active) ? 1 : 0,
     new Date().toISOString(),
     id

@@ -4,8 +4,11 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, ExternalLink, Frame, Play, Trash2, X } from 'lucide-react';
+import { ModelSelect } from '../ModelSelect';
 import {
   ATTENTION_LABELS,
+  FALLBACK_MODEL,
+  ROLE_DEFAULT_MODEL,
   RUN_MODE_LABEL,
   RUN_MODES,
   type RunMode,
@@ -120,6 +123,7 @@ export function TicketDrawer({
   const [role, setRole] = useState(ticket.role);
   const [brief, setBrief] = useState(ticket.brief);
   const [runMode, setRunMode] = useState<RunMode | ''>(ticket.runMode ?? '');
+  const [model, setModel] = useState(ticket.model ?? '');
   const { data: globalSetting } = useRunnerData<{ mode: RunMode }>('/settings/run-mode', ['ticket.']);
   const globalMode: RunMode = globalSetting?.mode ?? (ticket.modeSource === 'global' ? ticket.effectiveMode : 'auto');
   const [title, setTitle] = useState(ticket.title);
@@ -141,6 +145,7 @@ export function TicketDrawer({
     role !== ticket.role ||
     brief !== ticket.brief ||
     runMode !== (ticket.runMode ?? '') ||
+    model !== (ticket.model ?? '') ||
     localStatus !== (ticket.localStatus ?? '') ||
     (manual &&
       (title !== ticket.title ||
@@ -157,6 +162,7 @@ export function TicketDrawer({
         role,
         brief,
         ...(runMode !== (ticket.runMode ?? '') ? { runMode: runMode || null } : {}),
+        ...(model !== (ticket.model ?? '') ? { model: model || null } : {}),
         ...(localStatus !== (ticket.localStatus ?? '') ? { localStatus: localStatus || null } : {}),
         ...(manual ? { title, description, priority, url } : {}),
       });
@@ -312,6 +318,9 @@ export function TicketDrawer({
           </div>
           <Field label="Extra brief" hint="Added to the ticket for every agent: clarifications, Figma frames, things the client said elsewhere.">
             <Textarea value={brief} onChange={(e) => setBrief(e.target.value)} rows={4} />
+          </Field>
+          <Field label="Claude model" hint="Auto = the agent's own setting, else the role default (Dev → Opus, QA → Sonnet).">
+            <ModelSelect agencyId={ticket.agencyId} value={model} onChange={setModel} autoLabel={`Auto (${ROLE_DEFAULT_MODEL[role] ?? FALLBACK_MODEL} for ${role || 'dev'} unless the agent sets one)`} />
           </Field>
           <Field
             label="Agent mode"

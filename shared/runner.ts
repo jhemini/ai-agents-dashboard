@@ -305,6 +305,8 @@ export interface Ticket {
   /** Mode the next Dev run will use, and where it comes from. */
   effectiveMode: RunMode;
   modeSource: 'ticket' | 'global';
+  /** Model override for this ticket; null = agent / role default. */
+  model: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -330,6 +332,8 @@ export interface TeamAgent {
   color: string;
   /** Extra instructions this agent always follows (style, focus, quirks). */
   instructions: string;
+  /** Claude model for this agent; '' = role default (Dev → Opus, QA → Sonnet). */
+  model: string;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -350,6 +354,43 @@ export const ROLE_LABELS: Record<string, string> = {
   client: 'Client manager',
   growth: 'Growth',
 };
+
+// --- Models ------------------------------------------------------------------------------
+
+/** A model the agency's Claude Code offers (same list as `/model` in the terminal for that account). */
+export interface AvailableModel {
+  /** What gets passed to --model: an alias like "opus" / "sonnet" or a full id. */
+  value: string;
+  displayName: string;
+  description: string;
+  /** The concrete model the value currently points to, e.g. claude-opus-5-5. */
+  resolvedModel?: string;
+}
+
+export interface AgencyModels {
+  agencyId: string;
+  models: AvailableModel[];
+  checkedAt: string | null;
+  error: string | null;
+}
+
+/** Default model per role when neither the ticket nor the agent sets one. */
+export const ROLE_DEFAULT_MODEL: Record<string, string> = { dev: 'opus', qa: 'sonnet' };
+/** Readable name for a model value, using the agency's list when available. */
+export const modelLabel = (value: string, models?: AvailableModel[]) => models?.find((m) => m.value === value)?.displayName ?? value;
+export const FALLBACK_MODEL = 'sonnet';
+
+export interface ResolvedModel {
+  model: string;
+  source: 'ticket' | 'agent' | 'role';
+}
+
+/** Ticket override > agent setting > role default (Dev → Opus, QA and other roles → Sonnet). */
+export function resolveModel(role: string, agentModel: string | null | undefined, ticketModel: string | null | undefined): ResolvedModel {
+  if (ticketModel) return { model: ticketModel, source: 'ticket' };
+  if (agentModel) return { model: agentModel, source: 'agent' };
+  return { model: ROLE_DEFAULT_MODEL[role] ?? FALLBACK_MODEL, source: 'role' };
+}
 
 // --- Agent modes ---------------------------------------------------------------------
 
@@ -422,6 +463,8 @@ export interface Run extends RunSummary {
   headSha: string | null;
   /** Agent mode for this run (review roles always run read-only in auto). */
   mode: RunMode | null;
+  /** Claude model the run uses. */
+  model: string | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
